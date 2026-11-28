@@ -1,0 +1,172 @@
+export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    full_name TEXT NOT NULL,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('OWNER', 'CASHIER')),
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    slug TEXT NOT NULL UNIQUE,
+    default_item_type TEXT NOT NULL CHECK (default_item_type IN ('PRODUCT', 'SERVICE', 'PPOB', 'CUSTOM')),
+    default_margin_type TEXT NOT NULL DEFAULT 'PERCENT' CHECK (default_margin_type IN ('MANUAL', 'PERCENT', 'FIXED')),
+    default_margin_value INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sku TEXT UNIQUE,
+    name TEXT NOT NULL,
+    category_id INTEGER NOT NULL,
+    item_type TEXT NOT NULL CHECK (item_type IN ('PRODUCT', 'SERVICE', 'PPOB', 'CUSTOM')),
+    unit TEXT NOT NULL DEFAULT 'pcs',
+    cost_price INTEGER NOT NULL DEFAULT 0,
+    margin_type TEXT NOT NULL DEFAULT 'MANUAL' CHECK (margin_type IN ('MANUAL', 'PERCENT', 'FIXED')),
+    margin_value INTEGER NOT NULL DEFAULT 0,
+    sell_price INTEGER NOT NULL DEFAULT 0,
+    track_stock INTEGER NOT NULL DEFAULT 0,
+    stock INTEGER NOT NULL DEFAULT 0,
+    min_stock INTEGER NOT NULL DEFAULT 5,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (category_id) REFERENCES categories(id)
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_number TEXT NOT NULL UNIQUE,
+    user_id INTEGER,
+    cashier_name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('COMPLETED', 'VOID')),
+    payment_method TEXT NOT NULL CHECK (payment_method IN ('CASH', 'QRIS', 'TRANSFER')),
+    subtotal INTEGER NOT NULL,
+    discount_amount INTEGER NOT NULL DEFAULT 0,
+    total_amount INTEGER NOT NULL,
+    paid_amount INTEGER NOT NULL,
+    change_amount INTEGER NOT NULL DEFAULT 0,
+    total_cost INTEGER NOT NULL DEFAULT 0,
+    total_profit INTEGER NOT NULL DEFAULT 0,
+    notes TEXT,
+    void_reason TEXT,
+    voided_by_user_id INTEGER,
+    voided_by_name TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    voided_at TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY (voided_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS transaction_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    transaction_id INTEGER NOT NULL,
+    product_id INTEGER,
+    item_name TEXT NOT NULL,
+    category_name TEXT NOT NULL,
+    item_type TEXT NOT NULL CHECK (item_type IN ('PRODUCT', 'SERVICE', 'PPOB', 'CUSTOM')),
+    qty INTEGER NOT NULL,
+    unit_cost INTEGER NOT NULL DEFAULT 0,
+    unit_price INTEGER NOT NULL,
+    admin_fee INTEGER NOT NULL DEFAULT 0,
+    line_total INTEGER NOT NULL,
+    line_profit INTEGER NOT NULL,
+    item_note TEXT,
+    FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS stock_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    user_id INTEGER,
+    user_name TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('IN', 'OUT', 'ADJUST')),
+    stock_before INTEGER NOT NULL,
+    change_qty INTEGER NOT NULL,
+    stock_after INTEGER NOT NULL,
+    unit_cost_snapshot INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL CHECK (reason IN ('SALE', 'VOID_RETURN', 'RESTOCK', 'INTERNAL_USE', 'DAMAGED_LOST', 'ADJUSTMENT')),
+    reference_id INTEGER,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    expense_date TEXT NOT NULL,
+    category TEXT NOT NULL CHECK (category IN ('OPERATIONAL_PRINT', 'STOCK_PURCHASE', 'UTILITIES', 'SALARY', 'RENT_MAINTENANCE', 'OTHER')),
+    payment_method TEXT NOT NULL DEFAULT 'CASH' CHECK (payment_method IN ('CASH', 'TRANSFER')),
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    description TEXT NOT NULL,
+    user_id INTEGER,
+    user_name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS activity_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    user_name TEXT NOT NULL,
+    user_role TEXT NOT NULL CHECK (user_role IN ('OWNER', 'CASHIER', 'SYSTEM')),
+    action_type TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT,
+    summary TEXT NOT NULL,
+    metadata_json TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS store_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    store_name TEXT NOT NULL DEFAULT 'Nama Toko Anda',
+    store_address TEXT NOT NULL DEFAULT '',
+    store_phone TEXT NOT NULL DEFAULT '',
+    receipt_footer TEXT NOT NULL DEFAULT 'Terima kasih telah berbelanja!',
+    paper_width TEXT NOT NULL DEFAULT '58mm' CHECK (paper_width IN ('58mm', '80mm')),
+    printer_name TEXT DEFAULT '',
+    price_rounding_step INTEGER NOT NULL DEFAULT 100 CHECK (price_rounding_step IN (0, 100, 500)),
+    allow_cashier_discount INTEGER NOT NULL DEFAULT 0,
+    barcode_scanner_enabled INTEGER NOT NULL DEFAULT 0,
+    barcode_beep_enabled INTEGER NOT NULL DEFAULT 1
+);
+
+-- Indexes (14 indexes sesuai PRD Bagian 7)
+CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
+CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active);
+CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku);
+CREATE INDEX IF NOT EXISTS idx_transactions_created_at ON transactions(created_at);
+CREATE INDEX IF NOT EXISTS idx_transactions_status ON transactions(status);
+CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id);
+CREATE INDEX IF NOT EXISTS idx_tx_items_tx_id ON transaction_items(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_stock_logs_product_id ON stock_logs(product_id);
+CREATE INDEX IF NOT EXISTS idx_stock_logs_created_at ON stock_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_created_at ON activity_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_user_id ON activity_logs(user_id);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_action ON activity_logs(action_type);
+
+-- Proteksi append-only pada activity_logs (mencegah UPDATE & DELETE di level database)
+CREATE TRIGGER IF NOT EXISTS trg_activity_logs_no_update
+BEFORE UPDATE ON activity_logs
+BEGIN
+    SELECT RAISE(ABORT, 'activity_logs bersifat append-only dan tidak dapat diubah');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_activity_logs_no_delete
+BEFORE DELETE ON activity_logs
+BEGIN
+    SELECT RAISE(ABORT, 'activity_logs bersifat append-only dan tidak dapat dihapus');
+END;
+`;

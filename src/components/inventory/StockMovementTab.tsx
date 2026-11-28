@@ -1,0 +1,334 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Boxes,
+  ClipboardCheck,
+  Download,
+  Wallet
+} from 'lucide-react';
+import type {
+  OwnerProduct,
+  StockDirection,
+  StockLogItem,
+  StockMovementInput,
+  StockSummary
+} from '@/types/pos';
+import { formatDateTimeId, formatRupiah } from '@/lib/format';
+import { getPosApi, unwrapResult } from '@/lib/ipc';
+import { useToastStore } from '@/store/useToastStore';
+import { StockMovementModal, type MovementModalMode } from './StockMovementModal';
+
+interface StockMovementTabProps {
+  products: OwnerProduct[];
+  onStockChanged: () => Promise<void>;
+}
+
+const REASON_LABELS: Record<string, string> = {
+  SALE: 'Penjualan Kasir',
+  VOID_RETURN: 'Pengembalian Void',
+  RESTOCK: 'Restok Masuk',
+  INTERNAL_USE: 'Pakai Sendiri',
+  DAMAGED_LOST: 'Rusak / Hilang',
+  ADJUSTMENT: 'Opname Stok'
+};
+
+export function StockMovementTab({ products, onStockChanged }: StockMovementTabProps) {
+  const showToast = useToastStore((s) => s.showToast);
+
+  const [summary, setSummary] = useState<StockSummary>({
+    totalTrackedProducts: 0,
+    lowStockCount: 0,
+    totalInventoryAssetValue: 0
+  });
+  const [logs, setLogs] = useState<StockLogItem[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  // Filter Kartu Stok
+  const [filterProductId, setFilterProductId] = useState<string>('ALL');
+  const [filterDirection, setFilterDirection] = useState<StockDirection | 'ALL'>('ALL');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  // Modal mutasi stok
+  const [modalMode, setModalMode] = useState<MovementModalMode | null>(null);
+
+  const trackedProducts = products.filter((p) => p.track_stock === 1 && p.is_active === 1);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const api = getPosApi();
+      const [sumRes, logsRes] = await Promise.all([
+        api.getStockSummary(),
+        api.listStockLogs({
+          productId: filterProductId === 'ALL' ? null : Number(filterProductId),
+          direction: filterDirection,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined
+        })
+      ]);
+      setSummary(unwrapResult(sumRes));
+      setLogs(unwrapResult(logsRes));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memuat Kartu Stok.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [filterProductId, filterDirection, startDate, endDate, showToast]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const handleRecordMovement = async (input: StockMovementInput) => {
+    try {
+      const saved = unwrapResult(await getPosApi().recordStockMovement(input));
+      showToast(
+        `Mutasi stok "${saved.product_name}" berhasil (${saved.stock_before} → ${saved.stock_after}).`,
+        'success'
+      );
+      await Promise.all([loadData(), onStockChanged()]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan mutasi stok.', 'error');
+      throw err;
+    }
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      const result = unwrapResult(
+        await getPosApi().exportStockLogsCsv({
+          productId: filterProductId === 'ALL' ? null : Number(filterProductId),
+          direction: filterDirection,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined
+        })
+      );
+      if (result) {
+        showToast(`Kartu Stok diekspor (${result.rowCount} baris).`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengekspor CSV.', 'error');
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* 3 Kartu Ringkasan Stok */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <div className="card-ranum flex items-center gap-3.5 p-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-navy/10 text-brand-navy">
+            <Boxes className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-xs font-medium text-text-muted">Total SKU ATK Aktif</p>
+            <p className="text-xl font-bold text-brand-navy tabular-nums">
+              {summary.totalTrackedProducts}
+            </p>
+          </div>
+        </div>
+
+        <div className="card-ranum flex items-center gap-3.5 p-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-mustard/25 text-text-primary">
+            <AlertTriangle className="h-5 w-5 text-brand-orange-hover" />
+          </div>
+          <div>
+            <p className="text-xs font-medium text-text-muted">Barang Stok Menipis</p>
+            <p
+              className={`text-xl font-bold tabular-nums ${
+                summary.lowStockCount > 0 ? 'text-danger' : 'text-accent-teal'
+              }`}
+            >
+              {summary.lowStockCount}
+            </p>
+          </div>
+        </div>
+
+        <div className="card-ranum flex items-center gap-3.5 p-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-teal/15 text-accent-teal">
+            <Wallet className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-xs font-medium text-text-muted">Nilai Aset Stok (Harga Modal)</p>
+            <p className="text-xl font-bold text-brand-navy tabular-nums">
+              {formatRupiah(summary.totalInventoryAssetValue)}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Bar Aksi & Filter */}
+      <div className="card-ranum space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={trackedProducts.length === 0}
+              onClick={() => setModalMode('RESTOCK')}
+              className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
+            >
+              <ArrowDownLeft className="h-4 w-4" />
+              <span>Restok Masuk</span>
+            </button>
+            <button
+              type="button"
+              disabled={trackedProducts.length === 0}
+              onClick={() => setModalMode('OUT')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-danger/30 bg-card px-3.5 py-2 text-xs font-semibold text-danger hover:bg-danger/5 disabled:opacity-50"
+            >
+              <ArrowUpRight className="h-4 w-4" />
+              <span>Stok Keluar</span>
+            </button>
+            <button
+              type="button"
+              disabled={trackedProducts.length === 0}
+              onClick={() => setModalMode('ADJUSTMENT')}
+              className="btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
+            >
+              <ClipboardCheck className="h-4 w-4" />
+              <span>Opname Stok</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-soft bg-card px-3.5 py-2 text-xs font-semibold text-brand-navy hover:bg-subtle"
+          >
+            <Download className="h-4 w-4" />
+            <span>Ekspor CSV</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 border-t border-border-soft pt-3 sm:grid-cols-2 lg:grid-cols-4">
+          <select
+            value={filterProductId}
+            onChange={(e) => setFilterProductId(e.target.value)}
+            className="input-ranum px-3 py-2 text-xs"
+          >
+            <option value="ALL">Semua Produk ATK</option>
+            {trackedProducts.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filterDirection}
+            onChange={(e) => setFilterDirection(e.target.value as StockDirection | 'ALL')}
+            className="input-ranum px-3 py-2 text-xs"
+          >
+            <option value="ALL">Semua Arah Mutasi</option>
+            <option value="IN">Stok Masuk</option>
+            <option value="OUT">Stok Keluar</option>
+            <option value="ADJUST">Opname / Penyesuaian</option>
+          </select>
+
+          <input
+            type="date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="input-ranum px-3 py-2 text-xs"
+            aria-label="Tanggal mulai"
+          />
+          <input
+            type="date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="input-ranum px-3 py-2 text-xs"
+            aria-label="Tanggal akhir"
+          />
+        </div>
+      </div>
+
+      {/* Tabel Kartu Stok */}
+      <div className="card-ranum overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-border-soft bg-subtle text-xs font-semibold text-text-muted">
+                <th className="px-4 py-3">Waktu</th>
+                <th className="px-4 py-3">Produk</th>
+                <th className="px-4 py-3">Alasan</th>
+                <th className="px-4 py-3 text-right">Sebelum</th>
+                <th className="px-4 py-3 text-right">Perubahan</th>
+                <th className="px-4 py-3 text-right">Sesudah</th>
+                <th className="px-4 py-3">Petugas</th>
+                <th className="px-4 py-3">Catatan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-soft">
+              {logs.map((log) => (
+                <tr key={log.id} className="hover:bg-subtle/50">
+                  <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted tabular-nums">
+                    {formatDateTimeId(log.created_at)}
+                  </td>
+                  <td className="px-4 py-3">
+                    <p className="font-semibold text-text-primary">{log.product_name}</p>
+                    {log.product_sku && (
+                      <p className="text-[11px] text-text-muted">{log.product_sku}</p>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    <span
+                      className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        log.direction === 'IN'
+                          ? 'bg-accent-teal/15 text-accent-teal'
+                          : log.direction === 'OUT'
+                            ? 'bg-danger/10 text-danger'
+                            : 'bg-brand-navy/10 text-brand-navy'
+                      }`}
+                    >
+                      {REASON_LABELS[log.reason] ?? log.reason}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right text-xs text-text-muted tabular-nums">
+                    {log.stock_before}
+                  </td>
+                  <td
+                    className={`whitespace-nowrap px-4 py-3 text-right text-xs font-bold tabular-nums ${
+                      log.change_qty > 0
+                        ? 'text-accent-teal'
+                        : log.change_qty < 0
+                          ? 'text-danger'
+                          : 'text-text-muted'
+                    }`}
+                  >
+                    {log.change_qty > 0 ? `+${log.change_qty}` : log.change_qty} {log.product_unit}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right text-xs font-bold text-brand-navy tabular-nums">
+                    {log.stock_after}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-xs text-text-primary">
+                    {log.user_name}
+                  </td>
+                  <td className="max-w-xs truncate px-4 py-3 text-xs text-text-muted" title={log.note ?? ''}>
+                    {log.note || '-'}
+                  </td>
+                </tr>
+              ))}
+              {!loading && logs.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-4 py-8 text-center text-sm text-text-muted">
+                    Belum ada riwayat mutasi stok sesuai filter yang dipilih.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <StockMovementModal
+        isOpen={modalMode !== null}
+        mode={modalMode ?? 'RESTOCK'}
+        trackedProducts={trackedProducts}
+        onClose={() => setModalMode(null)}
+        onSubmit={handleRecordMovement}
+      />
+    </div>
+  );
+}

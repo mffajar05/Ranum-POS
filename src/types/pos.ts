@@ -1,0 +1,550 @@
+export type UserRole = 'OWNER' | 'CASHIER';
+export type AuditActorRole = UserRole | 'SYSTEM';
+
+export type ItemType = 'PRODUCT' | 'SERVICE' | 'PPOB' | 'CUSTOM';
+export type MarginType = 'MANUAL' | 'PERCENT' | 'FIXED';
+export type PaymentMethod = 'CASH' | 'QRIS' | 'TRANSFER';
+export type ExpensePaymentMethod = 'CASH' | 'TRANSFER';
+export type TransactionStatus = 'COMPLETED' | 'VOID';
+export type StockDirection = 'IN' | 'OUT' | 'ADJUST';
+export type StockReason =
+  | 'SALE'
+  | 'VOID_RETURN'
+  | 'RESTOCK'
+  | 'INTERNAL_USE'
+  | 'DAMAGED_LOST'
+  | 'ADJUSTMENT';
+
+export type ExpenseCategory =
+  | 'OPERATIONAL_PRINT'
+  | 'STOCK_PURCHASE'
+  | 'UTILITIES'
+  | 'SALARY'
+  | 'RENT_MAINTENANCE'
+  | 'OTHER';
+
+export type AuditActionType =
+  | 'LOGIN'
+  | 'LOGOUT'
+  | 'LOGIN_FAILED'
+  | 'UNAUTHORIZED_ACCESS'
+  | 'TX_CREATE'
+  | 'TX_VOID'
+  | 'RECEIPT_REPRINT'
+  | 'PRODUCT_CREATE'
+  | 'PRODUCT_UPDATE'
+  | 'PRODUCT_DEACTIVATE'
+  | 'CATEGORY_CREATE'
+  | 'CATEGORY_UPDATE'
+  | 'CATEGORY_DELETE'
+  | 'STOCK_RESTOCK'
+  | 'STOCK_INTERNAL_USE'
+  | 'STOCK_DAMAGED_LOST'
+  | 'STOCK_ADJUSTMENT'
+  | 'EXPENSE_CREATE'
+  | 'EXPENSE_DELETE'
+  | 'USER_CREATE'
+  | 'USER_UPDATE'
+  | 'USER_DEACTIVATE'
+  | 'SETTINGS_UPDATE'
+  | 'DB_BACKUP'
+  | 'DB_RESTORE'
+  | 'DB_RESET';
+
+export type AppRouteKey =
+  | 'cashier'
+  | 'products'
+  | 'history'
+  | 'finance'
+  | 'audit-logs'
+  | 'settings';
+
+export type PriceRoundingStep = 0 | 100 | 500;
+
+export interface UserPublic {
+  id: number;
+  full_name: string;
+  username: string;
+  role: UserRole;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Category {
+  id: number;
+  name: string;
+  slug: string;
+  default_item_type: ItemType;
+  default_margin_type: MarginType;
+  default_margin_value: number;
+  sort_order: number;
+  product_count?: number;
+}
+
+export interface CategoryCreateInput {
+  name: string;
+  defaultItemType: ItemType;
+  defaultMarginType: MarginType;
+  defaultMarginValue: number;
+  sortOrder?: number;
+}
+
+export interface CategoryUpdateInput extends CategoryCreateInput {
+  id: number;
+}
+
+/** Produk publik yang aman dikirim ke CASHIER (tanpa cost_price & margin_value) */
+export interface PublicProduct {
+  id: number;
+  sku: string | null;
+  name: string;
+  category_id: number;
+  category_name?: string;
+  item_type: ItemType;
+  unit: string;
+  sell_price: number;
+  track_stock: number;
+  stock: number;
+  min_stock: number;
+  is_active: number;
+}
+
+/** Produk lengkap khusus OWNER (mencakup harga modal & margin) */
+export interface OwnerProduct extends PublicProduct {
+  cost_price: number;
+  margin_type: MarginType;
+  margin_value: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductCreateInput {
+  sku?: string | null;
+  name: string;
+  categoryId: number;
+  itemType: ItemType;
+  unit: string;
+  costPrice: number;
+  marginType: MarginType;
+  marginValue: number;
+  sellPrice: number;
+  trackStock: boolean;
+  stock: number;
+  minStock: number;
+}
+
+export interface ProductUpdateInput extends Omit<ProductCreateInput, 'stock'> {
+  id: number;
+}
+
+export interface StockSummary {
+  totalTrackedProducts: number;
+  lowStockCount: number;
+  totalInventoryAssetValue: number;
+}
+
+export interface StockLogItem {
+  id: number;
+  product_id: number;
+  product_name: string;
+  product_sku: string | null;
+  product_unit: string;
+  user_id: number | null;
+  user_name: string;
+  direction: StockDirection;
+  stock_before: number;
+  change_qty: number;
+  stock_after: number;
+  unit_cost_snapshot: number;
+  reason: StockReason;
+  reference_id: number | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface StockLogFilter {
+  productId?: number | null;
+  direction?: StockDirection | 'ALL';
+  startDate?: string;
+  endDate?: string;
+  limit?: number;
+}
+
+export interface StockMovementInput {
+  productId: number;
+  reason: 'RESTOCK' | 'INTERNAL_USE' | 'DAMAGED_LOST' | 'ADJUSTMENT';
+  /** Untuk RESTOCK/INTERNAL_USE/DAMAGED_LOST: jumlah > 0. Untuk ADJUSTMENT: jumlah stok fisik aktual >= 0 */
+  quantity: number;
+  note?: string;
+  /** Khusus RESTOCK: opsional perbarui harga modal */
+  newCostPrice?: number | null;
+  /** Khusus RESTOCK: opsional catat otomatis sebagai pengeluaran belanja stok */
+  recordAsExpense?: boolean;
+  expensePaymentMethod?: ExpensePaymentMethod;
+}
+
+export interface CheckoutItemInput {
+  productId: number | null;
+  itemName: string;
+  categoryName: string;
+  itemType: ItemType;
+  qty: number;
+  /** Untuk PRODUCT/SERVICE/CUSTOM: harga satuan. Untuk PPOB: nominal tagihan (base_amount) */
+  unitPrice: number;
+  /** Khusus PPOB: biaya admin/jasa */
+  adminFee?: number;
+  itemNote?: string | null;
+}
+
+export interface CheckoutInput {
+  items: CheckoutItemInput[];
+  paymentMethod: PaymentMethod;
+  discountAmount: number;
+  paidAmount: number;
+  notes?: string | null;
+}
+
+export interface CheckoutResult {
+  transactionId: number;
+  invoiceNumber: string;
+  cashierName: string;
+  paymentMethod: PaymentMethod;
+  subtotal: number;
+  discountAmount: number;
+  totalAmount: number;
+  paidAmount: number;
+  changeAmount: number;
+  createdAt: string;
+}
+
+// === Fase 3: Riwayat Transaksi, Struk, Keuangan & Pengeluaran ===
+
+export interface TransactionListItem {
+  id: number;
+  invoice_number: string;
+  user_id: number | null;
+  cashier_name: string;
+  status: TransactionStatus;
+  payment_method: PaymentMethod;
+  subtotal: number;
+  discount_amount: number;
+  total_amount: number;
+  paid_amount: number;
+  change_amount: number;
+  notes: string | null;
+  void_reason: string | null;
+  voided_by_name: string | null;
+  created_at: string;
+  voided_at: string | null;
+  item_count: number;
+  /** Hanya diisi untuk OWNER; tidak pernah dikirim ke CASHIER */
+  total_cost?: number;
+  total_profit?: number;
+}
+
+export interface TransactionItemDetail {
+  id: number;
+  transaction_id: number;
+  product_id: number | null;
+  item_name: string;
+  category_name: string;
+  item_type: ItemType;
+  qty: number;
+  unit_price: number;
+  admin_fee: number;
+  line_total: number;
+  item_note: string | null;
+  /** Hanya diisi untuk OWNER; tidak pernah dikirim ke CASHIER */
+  unit_cost?: number;
+  line_profit?: number;
+}
+
+export interface TransactionDetail extends TransactionListItem {
+  items: TransactionItemDetail[];
+}
+
+export interface TransactionFilter {
+  startDate?: string;
+  endDate?: string;
+  paymentMethod?: PaymentMethod | 'ALL';
+  cashierId?: number | null;
+  status?: TransactionStatus | 'ALL';
+  searchInvoice?: string;
+  limit?: number;
+}
+
+export interface ExpenseItem {
+  id: number;
+  expense_date: string;
+  category: ExpenseCategory;
+  payment_method: ExpensePaymentMethod;
+  amount: number;
+  description: string;
+  user_id: number | null;
+  user_name: string;
+  created_at: string;
+}
+
+export interface ExpenseCreateInput {
+  expenseDate: string;
+  category: ExpenseCategory;
+  paymentMethod: ExpensePaymentMethod;
+  amount: number;
+  description: string;
+}
+
+export interface ExpenseFilter {
+  startDate?: string;
+  endDate?: string;
+  category?: ExpenseCategory | 'ALL';
+  limit?: number;
+}
+
+export interface FinanceFilter {
+  startDate: string;
+  endDate: string;
+  cashierId?: number | null;
+}
+
+export interface FinanceCategoryRow {
+  categoryName: string;
+  itemCount: number;
+  revenue: number;
+  cost: number;
+  profit: number;
+  ppobPrincipal: number;
+}
+
+export interface CashierDepositRow {
+  userId: number | null;
+  cashierName: string;
+  txCount: number;
+  cashTotal: number;
+  qrisTotal: number;
+  transferTotal: number;
+  grandTotal: number;
+}
+
+export interface TopProductRow {
+  itemName: string;
+  categoryName: string;
+  itemType: ItemType;
+  totalQty: number;
+  totalRevenue: number;
+  totalProfit: number;
+}
+
+export interface FinanceReport {
+  startDate: string;
+  endDate: string;
+  transactionCount: number;
+  /** Pendapatan penjualan ATK/Print/Fotokopi/Lainnya (sebelum diskon) */
+  regularSalesRevenue: number;
+  /** Pendapatan jasa/biaya admin PPOB */
+  ppobAdminRevenue: number;
+  /** Total pokok tagihan PPOB (dipisahkan dari omzet toko) */
+  ppobPrincipalVolume: number;
+  /** Total diskon transaksi */
+  totalDiscount: number;
+  /** KPI 1: Pendapatan Penjualan Bersih = (regularSalesRevenue - totalDiscount) + ppobAdminRevenue */
+  netSalesRevenue: number;
+  /** Harga Pokok Penjualan (modal barang/jasa terjual) */
+  totalCogs: number;
+  /** Laba Kotor = netSalesRevenue - totalCogs */
+  grossProfit: number;
+  /** KPI 2: Total Pengeluaran Operasional */
+  totalExpenses: number;
+  /** KPI 3: Laba Bersih Riil = grossProfit - totalExpenses */
+  netProfit: number;
+  /** KPI 4: Arus Kas per metode bayar */
+  cashFlow: {
+    inCash: number;
+    inQris: number;
+    inTransfer: number;
+    totalIn: number;
+    outCash: number;
+    outTransfer: number;
+    totalOut: number;
+    netCash: number;
+    netNonCash: number;
+    netTotal: number;
+  };
+  byCategory: FinanceCategoryRow[];
+  byCashier: CashierDepositRow[];
+  topProducts: TopProductRow[];
+}
+
+export interface ActivityLogFilter {
+  startDate?: string;
+  endDate?: string;
+  userId?: number | null;
+  actionType?: string | 'ALL';
+  limit?: number;
+}
+
+export interface StoreSettings {
+  id: number;
+  store_name: string;
+  store_address: string;
+  store_phone: string;
+  receipt_footer: string;
+  paper_width: '58mm' | '80mm';
+  printer_name: string;
+  price_rounding_step: PriceRoundingStep;
+  allow_cashier_discount: number;
+  barcode_scanner_enabled: number;
+  barcode_beep_enabled: number;
+}
+
+export interface StoreSettingsUpdateInput {
+  store_name: string;
+  store_address: string;
+  store_phone: string;
+  receipt_footer: string;
+  paper_width: '58mm' | '80mm';
+  printer_name: string;
+  price_rounding_step: PriceRoundingStep;
+  allow_cashier_discount: boolean;
+  barcode_scanner_enabled: boolean;
+  barcode_beep_enabled: boolean;
+}
+
+export interface CategoryDefaultUpdateItem {
+  id: number;
+  default_margin_type: MarginType;
+  default_margin_value: number;
+}
+
+export interface SystemPrinterInfo {
+  name: string;
+  displayName: string;
+  isDefault: boolean;
+}
+
+export interface ResetApplicationInput {
+  password: string;
+  includeSampleProducts: boolean;
+}
+
+export interface ActivityLog {
+  id: number;
+  user_id: number | null;
+  user_name: string;
+  user_role: AuditActorRole;
+  action_type: string;
+  entity_type: string;
+  entity_id: string | null;
+  summary: string;
+  metadata_json: string | null;
+  created_at: string;
+}
+
+export interface BootstrapInfo {
+  needsOwnerSetup: boolean;
+  storeSettings: StoreSettings;
+  activeUsers: Pick<UserPublic, 'id' | 'full_name' | 'username' | 'role'>[];
+  dbPath: string;
+}
+
+export interface SetupOwnerInput {
+  storeName: string;
+  fullName: string;
+  username: string;
+  password: string;
+}
+
+export interface LoginInput {
+  username: string;
+  password: string;
+}
+
+export interface CreateUserInput {
+  fullName: string;
+  username: string;
+  password: string;
+  role: UserRole;
+}
+
+export interface ApiResult<T> {
+  ok: boolean;
+  data?: T;
+  error?: string;
+}
+
+export interface PosIpcApi {
+  // Fase 1 — Auth, Bootstrap, Users & Audit
+  getBootstrapInfo: () => Promise<ApiResult<BootstrapInfo>>;
+  setupFirstOwner: (input: SetupOwnerInput) => Promise<ApiResult<UserPublic>>;
+  login: (input: LoginInput) => Promise<ApiResult<UserPublic>>;
+  logout: () => Promise<ApiResult<null>>;
+  getCurrentUser: () => Promise<ApiResult<UserPublic | null>>;
+  logUnauthorizedAccess: (attemptedRoute: string) => Promise<ApiResult<null>>;
+  listUsers: () => Promise<ApiResult<UserPublic[]>>;
+  createUser: (input: CreateUserInput) => Promise<ApiResult<UserPublic>>;
+  toggleUserActive: (userId: number, isActive: boolean) => Promise<ApiResult<UserPublic>>;
+  listProducts: () => Promise<ApiResult<Array<PublicProduct | OwnerProduct>>>;
+  listCategories: () => Promise<ApiResult<Category[]>>;
+  listActivityLogs: (filter?: ActivityLogFilter | number) => Promise<ApiResult<ActivityLog[]>>;
+  exportActivityLogsCsv: (
+    filter?: ActivityLogFilter
+  ) => Promise<ApiResult<{ filePath: string; rowCount: number } | null>>;
+
+  // Fase 2 — Produk & Margin (OWNER)
+  createProduct: (input: ProductCreateInput) => Promise<ApiResult<OwnerProduct>>;
+  updateProduct: (input: ProductUpdateInput) => Promise<ApiResult<OwnerProduct>>;
+  toggleProductActive: (productId: number, isActive: boolean) => Promise<ApiResult<OwnerProduct>>;
+  createCategory: (input: CategoryCreateInput) => Promise<ApiResult<Category>>;
+  updateCategory: (input: CategoryUpdateInput) => Promise<ApiResult<Category>>;
+  deleteCategory: (categoryId: number) => Promise<ApiResult<null>>;
+
+  // Fase 2 — Keluar-Masuk Stok (OWNER)
+  getStockSummary: () => Promise<ApiResult<StockSummary>>;
+  listStockLogs: (filter?: StockLogFilter) => Promise<ApiResult<StockLogItem[]>>;
+  recordStockMovement: (input: StockMovementInput) => Promise<ApiResult<StockLogItem>>;
+  exportStockLogsCsv: (
+    filter?: StockLogFilter
+  ) => Promise<ApiResult<{ filePath: string; rowCount: number } | null>>;
+
+  // Fase 2 — Kasir, Scanner & Checkout Atomik (OWNER & CASHIER)
+  findProductBySku: (sku: string) => Promise<ApiResult<PublicProduct | OwnerProduct | null>>;
+  setBarcodeScannerEnabled: (enabled: boolean) => Promise<ApiResult<StoreSettings>>;
+  checkoutTransaction: (input: CheckoutInput) => Promise<ApiResult<CheckoutResult>>;
+
+  // Fase 3 — Riwayat, Void & Cetak Struk
+  listTransactions: (filter?: TransactionFilter) => Promise<ApiResult<TransactionListItem[]>>;
+  getTransactionDetail: (transactionId: number) => Promise<ApiResult<TransactionDetail>>;
+  voidTransaction: (
+    transactionId: number,
+    voidReason: string
+  ) => Promise<ApiResult<TransactionDetail>>;
+  printReceipt: (transactionId: number, isReprint: boolean) => Promise<ApiResult<{ printed: boolean }>>;
+  printTestReceipt: () => Promise<ApiResult<{ printed: boolean }>>;
+
+  // Fase 3 — Laporan Keuangan & Pengeluaran Toko (OWNER)
+  getFinanceReport: (filter: FinanceFilter) => Promise<ApiResult<FinanceReport>>;
+  exportFinanceReportCsv: (
+    filter: FinanceFilter
+  ) => Promise<ApiResult<{ filePath: string } | null>>;
+  listExpenses: (filter?: ExpenseFilter) => Promise<ApiResult<ExpenseItem[]>>;
+  createExpense: (input: ExpenseCreateInput) => Promise<ApiResult<ExpenseItem>>;
+  deleteExpense: (expenseId: number) => Promise<ApiResult<null>>;
+
+  // Fase 4 — Pengaturan Lengkap, Reset Password & Backup/Restore (OWNER)
+  listSystemPrinters: () => Promise<ApiResult<SystemPrinterInfo[]>>;
+  updateStoreSettings: (input: StoreSettingsUpdateInput) => Promise<ApiResult<StoreSettings>>;
+  updateCategoryDefaults: (items: CategoryDefaultUpdateItem[]) => Promise<ApiResult<Category[]>>;
+  resetUserPassword: (userId: number, newPassword: string) => Promise<ApiResult<null>>;
+  backupDatabase: () => Promise<ApiResult<{ filePath: string } | null>>;
+  restoreDatabase: () => Promise<ApiResult<{ restoredFrom: string } | null>>;
+  resetApplicationDatabase: (
+    input: ResetApplicationInput
+  ) => Promise<ApiResult<{ autoBackupPath: string }>>;
+  setNativeTheme: (theme: 'light' | 'dark') => Promise<ApiResult<null>>;
+}
+
+declare global {
+  interface Window {
+    posApi?: PosIpcApi;
+  }
+}

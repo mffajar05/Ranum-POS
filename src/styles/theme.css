@@ -1,0 +1,164 @@
+@import '@fontsource/plus-jakarta-sans/400.css';
+@import '@fontsource/plus-jakarta-sans/500.css';
+@import '@fontsource/plus-jakarta-sans/600.css';
+@import '@fontsource/plus-jakarta-sans/700.css';
+@import '@fontsource/plus-jakarta-sans/800.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #FEF6EB;
+  --surface-card: #FFFFFF;
+  --surface-subtle: #F8F0E5;
+  --border-soft: #E8D8C4;
+  --sidebar-bg: #294889;
+  --sidebar-hover: #1C3466;
+  --brand-orange: #F87020;
+  --brand-orange-hover: #DC5C12;
+  --brand-navy: #294889;
+  --brand-navy-dark: #1C3466;
+  --accent-teal: #2F6D72;
+  --accent-mustard: #F0B454;
+  --accent-periwinkle: #789CCC;
+  --text-primary: #1E293B;
+  --text-muted: #64748B;
+  --danger: #DC2626;
+  --shadow-card: 0 1px 3px rgba(41, 72, 137, 0.08);
+  --focus-ring: rgba(41, 72, 137, 0.14);
+}
+
+html.dark {
+  color-scheme: dark;
+  --bg-canvas: #0F172A;
+  --surface-card: #182235;
+  --surface-subtle: #212E46;
+  --border-soft: #31415C;
+  --sidebar-bg: #0B1221;
+  --sidebar-hover: #17233A;
+  --brand-orange: #F87020;
+  --brand-orange-hover: #EA6415;
+  --brand-navy: #254685;
+  --brand-navy-dark: #1B3669;
+  --accent-teal: #4FD1C5;
+  --accent-mustard: #F4BE5E;
+  --accent-periwinkle: #8FB4E8;
+  --text-primary: #F1F5F9;
+  --text-muted: #94A3B8;
+  --danger: #F87171;
+  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --focus-ring: rgba(147, 197, 253, 0.22);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+}
+
+/* Pastikan teks & border brand-navy tetap kontras tinggi di Dark Mode */
+html.dark .text-brand-navy {
+  color: #93c5fd;
+}
+
+html.dark .group:hover .group-hover\:text-brand-navy {
+  color: #bfdbfe;
+}
+
+html.dark .hover\:text-brand-navy:hover {
+  color: #bfdbfe;
+}
+
+html.dark .border-brand-navy\/30 {
+  border-color: rgba(147, 197, 253, 0.35);
+}
+
+html.dark .bg-brand-navy\/5 {
+  background-color: rgba(147, 197, 253, 0.08);
+}
+
+html.dark .bg-brand-navy\/10 {
+  background-color: rgba(147, 197, 253, 0.14);
+}
+
+html.dark .hover\:bg-brand-navy\/10:hover {
+  background-color: rgba(147, 197, 253, 0.18);
+}
+
+/* Jaga kontras teks putih di atas tombol danger pada Dark Mode */
+html.dark .bg-danger {
+  background-color: #dc2626;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.card-ranum {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+}
+
+.btn-primary {
+  background-color: var(--brand-orange);
+  color: #ffffff;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: background-color 150ms ease, transform 100ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--brand-orange-hover);
+}
+
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background-color: var(--brand-navy);
+  color: #ffffff;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: background-color 150ms ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: var(--brand-navy-dark);
+}
+
+.input-ranum {
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  color: var(--text-primary);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.input-ranum::placeholder {
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+.input-ranum:focus {
+  outline: none;
+  background-color: var(--surface-card);
+  border-color: var(--brand-navy);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+html.dark .input-ranum:focus {
+  border-color: #93c5fd;
+}

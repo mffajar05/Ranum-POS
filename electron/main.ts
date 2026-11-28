@@ -1,0 +1,704 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme } from 'electron';
+import type {
+  ActivityLogFilter,
+  ApiResult,
+  CategoryCreateInput,
+  CategoryDefaultUpdateItem,
+  CategoryUpdateInput,
+  CheckoutInput,
+  CreateUserInput,
+  ExpenseCreateInput,
+  ExpenseFilter,
+  FinanceFilter,
+  LoginInput,
+  ProductCreateInput,
+  ProductUpdateInput,
+  ResetApplicationInput,
+  SetupOwnerInput,
+  StockLogFilter,
+  StockMovementInput,
+  StoreSettingsUpdateInput,
+  SystemPrinterInfo,
+  TransactionFilter,
+  UserPublic
+} from '../src/types/pos';
+import { initDatabase, resolveDefaultDbPath, type DatabaseContext } from './db/connection';
+import { buildActivityLogsCsv, listActivityLogs, logActivity } from './services/audit.service';
+import {
+  createUser,
+  getBootstrapInfo,
+  listUsers,
+  loginUser,
+  logoutUser,
+  resetUserPassword,
+  setupFirstOwner,
+  toggleUserActive
+} from './services/auth.service';
+import {
+  backupDatabase,
+  formatBackupFilename,
+  resetApplicationDatabase,
+  restoreDatabase
+} from './services/backup.service';
+import { createCategory, deleteCategory, updateCategory } from './services/category.service';
+import {
+  buildFinanceReportCsv,
+  createExpense,
+  deleteExpense,
+  getFinanceReport,
+  listExpenses
+} from './services/finance.service';
+import {
+  getTransactionDetail,
+  listTransactions,
+  voidTransaction
+} from './services/history.service';
+import { prepareReceiptForPrint, prepareTestReceiptForPrint } from './services/printer.service';
+import { createProduct, toggleProductActive, updateProduct } from './services/product.service';
+import { listCategoriesForUser, listProductsForRole, requireOwner } from './services/rbac.service';
+import { updateCategoryDefaults, updateStoreSettings } from './services/settings.service';
+import {
+  buildStockLogsCsv,
+  getStockSummary,
+  listStockLogs,
+  recordStockMovement
+} from './services/stock.service';
+import {
+  checkoutTransaction,
+  findProductBySku,
+  setBarcodeScannerEnabled
+} from './services/transaction.service';
+
+let dbCtx: DatabaseContext | null = null;
+let currentSessionUser: UserPublic | null = null;
+
+function ok<T>(data: T): ApiResult<T> {
+  return { ok: true, data };
+}
+
+function fail<T = never>(err: unknown): ApiResult<T> {
+  const message = err instanceof Error ? err.message : 'Terjadi kesalahan sistem lokal.';
+  return { ok: false, error: message };
+}
+
+function ensureDb(): DatabaseContext {
+  if (!dbCtx) {
+    const dbPath = resolveDefaultDbPath(app.getPath('appData'));
+    dbCtx = initDatabase(dbPath);
+  }
+  return dbCtx;
+}
+
+function getDateStamp(): string {
+  const now = new Date();
+  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+}
+
+async function printHtmlViaHiddenWindow(
+  html: string,
+  deviceName?: string,
+  paperWidth: '58mm' | '80mm' = '58mm'
+): Promise<boolean> {
+  const printWin = new BrowserWindow({
+    show: false,
+    width: paperWidth === '80mm' ? 360 : 280,
+    height: 600,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  try {
+    const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+    await printWin.loadURL(dataUrl);
+    return await new Promise<boolean>((resolve) => {
+      printWin.webContents.print(
+        {
+          silent: Boolean(deviceName && deviceName.trim()),
+          printBackground: true,
+          margins: { marginType: 'none' },
+          deviceName: deviceName?.trim() || undefined
+        },
+        (success) => {
+          resolve(success);
+        }
+      );
+    });
+  } finally {
+    if (!printWin.isDestroyed()) {
+      printWin.close();
+    }
+  }
+}
+
+function registerIpcHandlers(): void {
+  // === Fase 1: Bootstrap, Auth, Users, Categories & Audit ===
+  ipcMain.handle('pos:getBootstrapInfo', async () => {
+    try {
+      const { db, dbPath } = ensureDb();
+      return ok(getBootstrapInfo(db, dbPath));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:setupFirstOwner', async (_event, input: SetupOwnerInput) => {
+    try {
+      const { db } = ensureDb();
+      const owner = await setupFirstOwner(db, input);
+      currentSessionUser = owner;
+      return ok(owner);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:login', async (_event, input: LoginInput) => {
+    try {
+      const { db } = ensureDb();
+      const user = await loginUser(db, input);
+      currentSessionUser = user;
+      return ok(user);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:logout', async () => {
+    try {
+      const { db } = ensureDb();
+      logoutUser(db, currentSessionUser);
+      currentSessionUser = null;
+      return ok(null);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:getCurrentUser', async () => {
+    return ok(currentSessionUser);
+  });
+
+  ipcMain.handle('pos:logUnauthorizedAccess', async (_event, attemptedRoute: string) => {
+    try {
+      const { db } = ensureDb();
+      const actor = currentSessionUser;
+      logActivity(db, {
+        userId: actor?.id ?? null,
+        userName: actor?.full_name ?? 'Tamu',
+        userRole: actor?.role ?? 'SYSTEM',
+        actionType: 'UNAUTHORIZED_ACCESS',
+        entityType: 'route',
+        entityId: attemptedRoute,
+        summary: `Percobaan akses tidak sah ke halaman "${attemptedRoute}" oleh ${actor?.full_name ?? 'Tamu'}`
+      });
+      return ok(null);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:listUsers', async () => {
+    try {
+      const { db } = ensureDb();
+      return ok(listUsers(db, currentSessionUser));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:createUser', async (_event, input: CreateUserInput) => {
+    try {
+      const { db } = ensureDb();
+      const created = await createUser(db, currentSessionUser, input);
+      return ok(created);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:toggleUserActive', async (_event, userId: number, isActive: boolean) => {
+    try {
+      const { db } = ensureDb();
+      const updated = toggleUserActive(db, currentSessionUser, userId, isActive);
+      return ok(updated);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:listProducts', async () => {
+    try {
+      const { db } = ensureDb();
+      return ok(listProductsForRole(db, currentSessionUser));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:listCategories', async () => {
+    try {
+      const { db } = ensureDb();
+      return ok(listCategoriesForUser(db, currentSessionUser));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle(
+    'pos:listActivityLogs',
+    async (_event, filterOrLimit?: ActivityLogFilter | number) => {
+      try {
+        const { db } = ensureDb();
+        return ok(listActivityLogs(db, currentSessionUser, filterOrLimit));
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle('pos:exportActivityLogsCsv', async (_event, filter?: ActivityLogFilter) => {
+    try {
+      const { db } = ensureDb();
+      const logs = listActivityLogs(db, currentSessionUser, { ...filter, limit: 1000 });
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: 'Ekspor Log Aktivitas (CSV)',
+        defaultPath: path.join(app.getPath('documents'), `log_aktivitas_ranum_pos_${getDateStamp()}.csv`),
+        filters: [{ name: 'CSV Files', extensions: ['csv'] }]
+      });
+      if (canceled || !filePath) return ok(null);
+      fs.writeFileSync(filePath, buildActivityLogsCsv(logs), 'utf8');
+      return ok({ filePath, rowCount: logs.length });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // === Fase 2: Produk & Margin (OWNER) ===
+  ipcMain.handle('pos:createProduct', async (_event, input: ProductCreateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(createProduct(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:updateProduct', async (_event, input: ProductUpdateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(updateProduct(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:toggleProductActive', async (_event, productId: number, isActive: boolean) => {
+    try {
+      const { db } = ensureDb();
+      return ok(toggleProductActive(db, currentSessionUser, productId, isActive));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:createCategory', async (_event, input: CategoryCreateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(createCategory(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:updateCategory', async (_event, input: CategoryUpdateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(updateCategory(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:deleteCategory', async (_event, categoryId: number) => {
+    try {
+      const { db } = ensureDb();
+      deleteCategory(db, currentSessionUser, categoryId);
+      return ok(null);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // === Fase 2: Keluar-Masuk Stok (OWNER) ===
+  ipcMain.handle('pos:getStockSummary', async () => {
+    try {
+      const { db } = ensureDb();
+      return ok(getStockSummary(db, currentSessionUser));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:listStockLogs', async (_event, filter?: StockLogFilter) => {
+    try {
+      const { db } = ensureDb();
+      return ok(listStockLogs(db, currentSessionUser, filter));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:recordStockMovement', async (_event, input: StockMovementInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(recordStockMovement(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:exportStockLogsCsv', async (_event, filter?: StockLogFilter) => {
+    try {
+      const { db } = ensureDb();
+      const logs = listStockLogs(db, currentSessionUser, { ...filter, limit: 1000 });
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: 'Ekspor Kartu Stok (CSV)',
+        defaultPath: path.join(app.getPath('documents'), `kartu_stok_ranum_pos_${getDateStamp()}.csv`),
+        filters: [{ name: 'CSV Files', extensions: ['csv'] }]
+      });
+      if (canceled || !filePath) {
+        return ok(null);
+      }
+      fs.writeFileSync(filePath, buildStockLogsCsv(logs), 'utf8');
+      return ok({ filePath, rowCount: logs.length });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // === Fase 2: Kasir, Scanner & Checkout Atomik ===
+  ipcMain.handle('pos:findProductBySku', async (_event, sku: string) => {
+    try {
+      const { db } = ensureDb();
+      return ok(findProductBySku(db, currentSessionUser, sku));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:setBarcodeScannerEnabled', async (_event, enabled: boolean) => {
+    try {
+      const { db } = ensureDb();
+      return ok(setBarcodeScannerEnabled(db, currentSessionUser, enabled));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:checkoutTransaction', async (_event, input: CheckoutInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(checkoutTransaction(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // === Fase 3: Riwayat Transaksi, Void & Cetak Struk ===
+  ipcMain.handle('pos:listTransactions', async (_event, filter?: TransactionFilter) => {
+    try {
+      const { db } = ensureDb();
+      return ok(listTransactions(db, currentSessionUser, filter));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:getTransactionDetail', async (_event, transactionId: number) => {
+    try {
+      const { db } = ensureDb();
+      return ok(getTransactionDetail(db, currentSessionUser, transactionId));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle(
+    'pos:voidTransaction',
+    async (_event, transactionId: number, voidReason: string) => {
+      try {
+        const { db } = ensureDb();
+        return ok(voidTransaction(db, currentSessionUser, transactionId, voidReason));
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle('pos:printReceipt', async (_event, transactionId: number, isReprint: boolean) => {
+    try {
+      const { db } = ensureDb();
+      const { html, settings } = prepareReceiptForPrint(
+        db,
+        currentSessionUser,
+        transactionId,
+        isReprint
+      );
+      const printed = await printHtmlViaHiddenWindow(
+        html,
+        settings.printer_name,
+        settings.paper_width
+      );
+      return ok({ printed });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:printTestReceipt', async () => {
+    try {
+      const { db } = ensureDb();
+      const { html, settings } = prepareTestReceiptForPrint(db, currentSessionUser);
+      const printed = await printHtmlViaHiddenWindow(
+        html,
+        settings.printer_name,
+        settings.paper_width
+      );
+      return ok({ printed });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // === Fase 3: Laporan Keuangan & Pengeluaran Toko (OWNER) ===
+  ipcMain.handle('pos:getFinanceReport', async (_event, filter: FinanceFilter) => {
+    try {
+      const { db } = ensureDb();
+      return ok(getFinanceReport(db, currentSessionUser, filter));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:exportFinanceReportCsv', async (_event, filter: FinanceFilter) => {
+    try {
+      const { db } = ensureDb();
+      const report = getFinanceReport(db, currentSessionUser, filter);
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: 'Ekspor Laporan Keuangan (CSV)',
+        defaultPath: path.join(
+          app.getPath('documents'),
+          `laporan_keuangan_ranum_pos_${report.startDate}_${report.endDate}.csv`
+        ),
+        filters: [{ name: 'CSV Files', extensions: ['csv'] }]
+      });
+      if (canceled || !filePath) return ok(null);
+      fs.writeFileSync(filePath, buildFinanceReportCsv(report), 'utf8');
+      return ok({ filePath });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:listExpenses', async (_event, filter?: ExpenseFilter) => {
+    try {
+      const { db } = ensureDb();
+      return ok(listExpenses(db, currentSessionUser, filter));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:createExpense', async (_event, input: ExpenseCreateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(createExpense(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:deleteExpense', async (_event, expenseId: number) => {
+    try {
+      const { db } = ensureDb();
+      deleteExpense(db, currentSessionUser, expenseId);
+      return ok(null);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // === Fase 4: Pengaturan Lengkap, Reset Password & Backup/Restore (OWNER) ===
+  ipcMain.handle('pos:listSystemPrinters', async (event) => {
+    try {
+      requireOwner(currentSessionUser);
+      const printers = await event.sender.getPrintersAsync();
+      const mapped: SystemPrinterInfo[] = printers.map((p) => ({
+        name: p.name,
+        displayName: p.displayName || p.name,
+        isDefault: Boolean(p.isDefault)
+      }));
+      return ok(mapped);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:updateStoreSettings', async (_event, input: StoreSettingsUpdateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(updateStoreSettings(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle(
+    'pos:updateCategoryDefaults',
+    async (_event, items: CategoryDefaultUpdateItem[]) => {
+      try {
+        const { db } = ensureDb();
+        return ok(updateCategoryDefaults(db, currentSessionUser, items));
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle('pos:resetUserPassword', async (_event, userId: number, newPassword: string) => {
+    try {
+      const { db } = ensureDb();
+      await resetUserPassword(db, currentSessionUser, userId, newPassword);
+      return ok(null);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:backupDatabase', async () => {
+    try {
+      const { db } = ensureDb();
+      requireOwner(currentSessionUser);
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: 'Backup Database Ranum Pos (.db)',
+        defaultPath: path.join(app.getPath('documents'), formatBackupFilename()),
+        filters: [{ name: 'SQLite Database', extensions: ['db'] }]
+      });
+      if (canceled || !filePath) return ok(null);
+      return ok(backupDatabase(db, currentSessionUser, filePath));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:restoreDatabase', async () => {
+    try {
+      const ctx = ensureDb();
+      requireOwner(currentSessionUser);
+      const { canceled, filePaths } = await dialog.showOpenDialog({
+        title: 'Pilih File Backup Database Ranum Pos (.db)',
+        properties: ['openFile'],
+        filters: [{ name: 'SQLite Database', extensions: ['db'] }]
+      });
+      if (canceled || filePaths.length === 0) return ok(null);
+
+      const sourcePath = filePaths[0];
+      dbCtx = restoreDatabase(ctx, currentSessionUser, sourcePath);
+      // Kosongkan sesi agar pengguna login ulang memakai data database hasil restore
+      currentSessionUser = null;
+      return ok({ restoredFrom: sourcePath });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:resetApplicationDatabase', async (_event, input: ResetApplicationInput) => {
+    try {
+      const ctx = ensureDb();
+      const { nextCtx, autoBackupPath } = await resetApplicationDatabase(
+        ctx,
+        currentSessionUser,
+        input
+      );
+      dbCtx = nextCtx;
+      currentSessionUser = null;
+      return ok({ autoBackupPath });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:setNativeTheme', async (_event, theme: 'light' | 'dark') => {
+    nativeTheme.themeSource = theme === 'dark' ? 'dark' : 'light';
+    return ok(null);
+  });
+}
+
+function resolveAppIcon(): Electron.NativeImage | undefined {
+  const candidates = [
+    path.join(process.resourcesPath, 'icon.ico'),
+    path.join(process.resourcesPath, 'icon.png'),
+    path.join(__dirname, '../../build/icon.ico'),
+    path.join(__dirname, '../../build/icon.png')
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      const img = nativeImage.createFromPath(candidate);
+      if (!img.isEmpty()) return img;
+    }
+  }
+  return undefined;
+}
+
+function createMainWindow(): void {
+  const appIcon = resolveAppIcon();
+  const mainWindow = new BrowserWindow({
+    width: 1366,
+    height: 768,
+    minWidth: 1024,
+    minHeight: 680,
+    title: 'Ranum Pos',
+    icon: appIcon,
+    backgroundColor: '#FEF6EB',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+  } else {
+    void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+  }
+}
+
+app.setAppUserModelId('com.ranumpos.desktop');
+
+app.whenReady().then(() => {
+  ensureDb();
+  registerIpcHandlers();
+  createMainWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createMainWindow();
+    }
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
