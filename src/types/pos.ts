@@ -15,6 +15,13 @@ export type StockReason =
   | 'DAMAGED_LOST'
   | 'ADJUSTMENT';
 
+export type StockBatchSourceReason =
+  | 'INITIAL'
+  | 'RESTOCK'
+  | 'ADJUSTMENT'
+  | 'MIGRATION'
+  | 'VOID_RETURN';
+
 export type ExpenseCategory =
   | 'OPERATIONAL_PRINT'
   | 'STOCK_PURCHASE'
@@ -169,13 +176,23 @@ export interface PublicProduct {
   is_active: number;
 }
 
-/** Produk lengkap khusus OWNER (mencakup harga modal & margin) */
+/** Produk lengkap khusus OWNER (mencakup harga modal, margin, & agregat batch FIFO) */
 export interface OwnerProduct extends PublicProduct {
   cost_price: number;
   margin_type: MarginType;
   margin_value: number;
   created_at: string;
   updated_at: string;
+  /** Jumlah batch FIFO aktif (qty_remaining > 0) untuk produk lacak stok */
+  active_batch_count?: number;
+  /** Total nilai aset stok aktual dari seluruh batch FIFO aktif */
+  stock_asset_value?: number;
+  /** Harga modal rata-rata tertimbang dari stok aktif (atau cost_price bila stok <= 0 / non-stok) */
+  avg_cost_price?: number;
+  /** Harga modal batch FIFO tertua yang akan keluar duluan */
+  fifo_next_cost?: number;
+  /** Harga modal batch tertinggi di antara batch aktif (deteksi risiko jual rugi) */
+  max_batch_cost?: number;
 }
 
 export interface ProductCreateInput {
@@ -233,17 +250,41 @@ export interface StockLogFilter {
   limit?: number;
 }
 
+export interface StockBatchItem {
+  id: number;
+  product_id: number;
+  product_name: string;
+  product_sku: string | null;
+  product_unit: string;
+  supplier_id: number | null;
+  supplier_name: string | null;
+  source_reason: StockBatchSourceReason;
+  qty_initial: number;
+  qty_remaining: number;
+  unit_cost: number;
+  batch_asset_value: number;
+  stock_log_id: number | null;
+  note: string | null;
+  created_at: string;
+}
+
 export interface StockMovementInput {
   productId: number;
   reason: 'RESTOCK' | 'INTERNAL_USE' | 'DAMAGED_LOST' | 'ADJUSTMENT';
   /** Untuk RESTOCK/INTERNAL_USE/DAMAGED_LOST: jumlah > 0. Untuk ADJUSTMENT: jumlah stok fisik aktual >= 0 */
   quantity: number;
   note?: string;
-  /** Khusus RESTOCK: opsional pilih asal supplier */
+  /** Khusus RESTOCK: wajib pilih asal supplier */
   supplierId?: number | null;
-  /** Khusus RESTOCK: opsional perbarui harga modal */
+  /** Khusus RESTOCK: harga beli satuan pada nota kulakan ini (independen dari harga jual katalog) */
+  buyPrice?: number | null;
+  /** Alias kompatibilitas untuk harga beli baru */
   newCostPrice?: number | null;
-  /** Khusus RESTOCK: opsional catat otomatis sebagai pengeluaran belanja stok */
+  /** Khusus RESTOCK: apakah sekaligus menyesuaikan harga jual katalog */
+  updateSellPrice?: boolean;
+  /** Khusus RESTOCK bila updateSellPrice = true pada mode MANUAL atau override harga jual */
+  newSellPrice?: number | null;
+  /** Khusus RESTOCK: opsional catat otomatis sebagai kas keluar belanja stok */
   recordAsExpense?: boolean;
   expensePaymentMethod?: ExpensePaymentMethod;
 }
@@ -388,6 +429,7 @@ export interface TransactionItemDetail {
   item_note: string | null;
   /** Hanya diisi untuk OWNER; tidak pernah dikirim ke CASHIER */
   unit_cost?: number;
+  line_cost?: number;
   line_profit?: number;
 }
 
@@ -488,8 +530,10 @@ export interface FinanceReport {
   totalCogs: number;
   /** Laba Kotor = netSalesRevenue - totalCogs */
   grossProfit: number;
-  /** KPI 2: Total Pengeluaran Operasional */
+  /** KPI 2: Total Pengeluaran Operasional Murni (tidak termasuk STOCK_PURCHASE agar tidak double-counting HPP) */
   totalExpenses: number;
+  /** Total Kas Keluar Belanja / Kulakan Stok (masuk Arus Kas, non-beban Laba Rugi) */
+  stockPurchaseTotal: number;
   /** KPI 3: Laba Bersih Riil = grossProfit - totalExpenses */
   netProfit: number;
   /** KPI 4: Arus Kas per metode bayar */
@@ -641,6 +685,10 @@ export interface PosIpcApi {
   // Fase 2 — Keluar-Masuk Stok (OWNER)
   getStockSummary: () => Promise<ApiResult<StockSummary>>;
   listStockLogs: (filter?: StockLogFilter) => Promise<ApiResult<StockLogItem[]>>;
+  listStockBatches: (
+    productId?: number | null,
+    includeExhausted?: boolean
+  ) => Promise<ApiResult<StockBatchItem[]>>;
   recordStockMovement: (input: StockMovementInput) => Promise<ApiResult<StockLogItem>>;
   exportStockLogsCsv: (
     filter?: StockLogFilter

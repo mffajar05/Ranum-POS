@@ -375,7 +375,7 @@ export function ProductFormModal({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-text-primary">
-                  Harga Modal (Rp)
+                  {editingProduct && trackStock ? 'Harga Modal Acuan (Rp)' : 'Harga Modal (Rp)'}
                 </label>
                 <NumberInput
                   min={0}
@@ -452,6 +452,26 @@ export function ProductFormModal({
                 </span>
               )}
             </div>
+
+            {editingProduct && trackStock && editingProduct.stock > 0 && (
+              <p className="mt-2.5 rounded-lg border border-border-soft bg-card px-3 py-2 text-[11px] leading-relaxed text-text-muted tabular-nums">
+                Stok aktif di gudang saat ini:{' '}
+                <strong className="text-brand-navy">
+                  {editingProduct.stock} {unit}
+                </strong>{' '}
+                dengan total aset FIFO{' '}
+                <strong className="text-accent-teal">
+                  {formatRupiah(
+                    editingProduct.stock_asset_value ??
+                      editingProduct.stock * editingProduct.cost_price
+                  )}
+                </strong>{' '}
+                (rata-rata{' '}
+                {formatRupiah(editingProduct.avg_cost_price ?? editingProduct.cost_price)}/{unit}).
+                Mengubah modal acuan di atas hanya mengatur target harga jual &amp; tidak menimpa
+                modal batch stok yang sudah tersimpan.
+              </p>
+            )}
           </div>
 
           {/* Pelacakan Stok khusus PRODUCT */}

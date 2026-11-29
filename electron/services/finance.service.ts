@@ -71,14 +71,14 @@ export function getFinanceReport(
     inTransfer: number;
   };
 
-  // 2. Agregasi item transaksi (pisahkan PPOB principal vs admin fee vs regular sales)
+  // 2. Agregasi item transaksi (pisahkan PPOB principal vs admin fee vs regular sales, gunakan line_cost eksak FIFO)
   const itemAgg = db
     .prepare(
       `SELECT
         COALESCE(SUM(CASE WHEN ti.item_type != 'PPOB' THEN ti.line_total ELSE 0 END), 0) AS regularSalesRevenue,
         COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN ti.admin_fee * ti.qty ELSE 0 END), 0) AS ppobAdminRevenue,
         COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN ti.unit_price * ti.qty ELSE 0 END), 0) AS ppobPrincipalVolume,
-        COALESCE(SUM(CASE WHEN ti.item_type != 'PPOB' THEN ti.unit_cost * ti.qty ELSE 0 END), 0) AS totalCogs
+        COALESCE(SUM(CASE WHEN ti.item_type != 'PPOB' THEN ti.line_cost ELSE 0 END), 0) AS totalCogs
       FROM transaction_items ti
       JOIN transactions t ON t.id = ti.transaction_id
       ${txWhere}`
@@ -90,18 +90,22 @@ export function getFinanceReport(
     totalCogs: number;
   };
 
-  // 3. Agregasi pengeluaran toko pada periode terpilih
+  // 3. Agregasi pengeluaran toko pada periode terpilih:
+  //    - operationalExpenses mengecualikan STOCK_PURCHASE agar tidak double-counting dengan totalCogs di Laba Bersih.
+  //    - outCash & outTransfer tetap menghitung seluruh kas keluar (termasuk STOCK_PURCHASE) untuk Arus Kas.
   const expAgg = db
     .prepare(
       `SELECT
-        COALESCE(SUM(amount), 0) AS totalExpenses,
+        COALESCE(SUM(CASE WHEN category != 'STOCK_PURCHASE' THEN amount ELSE 0 END), 0) AS operationalExpenses,
+        COALESCE(SUM(CASE WHEN category = 'STOCK_PURCHASE' THEN amount ELSE 0 END), 0) AS stockPurchaseTotal,
         COALESCE(SUM(CASE WHEN payment_method = 'CASH' THEN amount ELSE 0 END), 0) AS outCash,
         COALESCE(SUM(CASE WHEN payment_method = 'TRANSFER' THEN amount ELSE 0 END), 0) AS outTransfer
       FROM expenses
       WHERE date(expense_date) >= date(?) AND date(expense_date) <= date(?)`
     )
     .get(filter.startDate, filter.endDate) as {
-    totalExpenses: number;
+    operationalExpenses: number;
+    stockPurchaseTotal: number;
     outCash: number;
     outTransfer: number;
   };
@@ -114,7 +118,8 @@ export function getFinanceReport(
 
   const netSalesRevenue = regularSalesRevenue - totalDiscount + ppobAdminRevenue;
   const grossProfit = netSalesRevenue - totalCogs;
-  const totalExpenses = Number(expAgg.totalExpenses ?? 0);
+  const totalExpenses = Number(expAgg.operationalExpenses ?? 0);
+  const stockPurchaseTotal = Number(expAgg.stockPurchaseTotal ?? 0);
   const netProfit = grossProfit - totalExpenses;
 
   const inCash = Number(txAgg.inCash ?? 0);
@@ -132,7 +137,7 @@ export function getFinanceReport(
         ti.category_name AS categoryName,
         COALESCE(SUM(ti.qty), 0) AS itemCount,
         COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN ti.admin_fee * ti.qty ELSE ti.line_total END), 0) AS revenue,
-        COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN 0 ELSE ti.unit_cost * ti.qty END), 0) AS cost,
+        COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN 0 ELSE ti.line_cost END), 0) AS cost,
         COALESCE(SUM(ti.line_profit), 0) AS profit,
         COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN ti.unit_price * ti.qty ELSE 0 END), 0) AS ppobPrincipal
       FROM transaction_items ti
@@ -192,6 +197,7 @@ export function getFinanceReport(
     totalCogs,
     grossProfit,
     totalExpenses,
+    stockPurchaseTotal,
     netProfit,
     cashFlow: {
       inCash,
@@ -476,6 +482,7 @@ export function buildFinanceReportCsv(report: FinanceReport): string {
     ['Laba Kotor', report.grossProfit],
     ['Total Pengeluaran Operasional', -report.totalExpenses],
     ['LABA BERSIH RIIL', report.netProfit],
+    ['Info: Belanja / Kulakan Stok (Arus Kas, Non-Beban Laba Rugi)', report.stockPurchaseTotal],
     ['Info: Perputaran Pokok Tagihan PPOB (Non-Omzet)', report.ppobPrincipalVolume],
     [],
     ['ARUS KAS', 'Masuk (Rp)', 'Keluar (Rp)', 'Bersih (Rp)'],

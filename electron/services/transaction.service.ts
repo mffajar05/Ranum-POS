@@ -15,6 +15,12 @@ import {
 } from '../../src/lib/calculations';
 import { logActivity } from './audit.service';
 import { getStoreSettings } from './auth.service';
+import {
+  consumeStockFifo,
+  OWNER_PRODUCT_FIFO_SELECT,
+  recordTransactionItemBatches,
+  type FifoAllocation
+} from './fifo.service';
 import { requireAuthenticated } from './rbac.service';
 import { resolveAndValidateVoucher } from './voucher.service';
 
@@ -85,15 +91,9 @@ export function findProductBySku(
   if (authed.role === 'OWNER') {
     const row = db
       .prepare(
-        `SELECT
-          p.id, p.sku, p.name, p.category_id, c.name AS category_name,
-          p.item_type, p.unit, p.cost_price, p.margin_type, p.margin_value,
-          p.sell_price, p.track_stock, p.stock, p.min_stock, p.is_active,
-          p.created_at, p.updated_at
-        FROM products p
-        JOIN categories c ON c.id = p.category_id
-        WHERE p.sku = ? AND p.is_active = 1
-        LIMIT 1`
+        `${OWNER_PRODUCT_FIFO_SELECT}
+         WHERE p.sku = ? AND p.is_active = 1
+         LIMIT 1`
       )
       .get(sku) as unknown as OwnerProduct | undefined;
     return row ?? null;
@@ -186,6 +186,7 @@ export function checkoutTransaction(
     itemType: 'PRODUCT' | 'SERVICE' | 'PPOB' | 'CUSTOM';
     qty: number;
     unitCost: number;
+    lineCost: number;
     unitPrice: number;
     adminFee: number;
     lineTotal: number;
@@ -194,6 +195,7 @@ export function checkoutTransaction(
     trackStock: boolean;
     stockBefore: number;
     priceAdjusted: boolean;
+    fifoAllocations: FifoAllocation[];
   }
 
   db.exec('BEGIN IMMEDIATE');
@@ -222,7 +224,18 @@ export function checkoutTransaction(
       const itemType = dbProd ? dbProd.item_type : rawItem.itemType;
       const itemName = (rawItem.itemName || dbProd?.name || 'Item').trim();
       const categoryName = (rawItem.categoryName || dbProd?.category_name || 'Lainnya').trim();
-      const unitCost = dbProd ? dbProd.cost_price : 0;
+      const trackStock = Boolean(dbProd && dbProd.track_stock === 1);
+
+      let unitCost = dbProd ? dbProd.cost_price : 0;
+      let exactLineCost: number | undefined;
+      let fifoAllocations: FifoAllocation[] = [];
+
+      if (trackStock && dbProd) {
+        const fifoRes = consumeStockFifo(db, dbProd.id, qty, dbProd.cost_price);
+        unitCost = fifoRes.weightedUnitCost;
+        exactLineCost = fifoRes.totalCost;
+        fifoAllocations = fifoRes.allocations;
+      }
 
       let unitPrice = Math.max(0, toIntRupiah(rawItem.unitPrice));
       let adminFee = Math.max(0, toIntRupiah(rawItem.adminFee ?? 0));
@@ -254,6 +267,7 @@ export function checkoutTransaction(
         itemType,
         qty,
         unitCost,
+        exactLineCost,
         unitPrice,
         adminFee
       });
@@ -265,14 +279,16 @@ export function checkoutTransaction(
         itemType,
         qty,
         unitCost,
+        lineCost: calc.lineCost,
         unitPrice,
         adminFee,
         lineTotal: calc.lineTotal,
         lineProfit: calc.lineProfit,
         itemNote: rawItem.itemNote?.trim() || null,
-        trackStock: Boolean(dbProd && dbProd.track_stock === 1),
+        trackStock,
         stockBefore: dbProd ? dbProd.stock : 0,
-        priceAdjusted
+        priceAdjusted,
+        fifoAllocations
       });
     }
 
@@ -281,6 +297,7 @@ export function checkoutTransaction(
         itemType: l.itemType,
         qty: l.qty,
         unitCost: l.unitCost,
+        exactLineCost: l.lineCost,
         unitPrice: l.unitPrice,
         adminFee: l.adminFee
       })),
@@ -312,6 +329,7 @@ export function checkoutTransaction(
         itemType: l.itemType,
         qty: l.qty,
         unitCost: l.unitCost,
+        exactLineCost: l.lineCost,
         unitPrice: l.unitPrice,
         adminFee: l.adminFee
       })),
@@ -361,9 +379,9 @@ export function checkoutTransaction(
 
     const insertItemStmt = db.prepare(
       `INSERT INTO transaction_items
-        (transaction_id, product_id, item_name, category_name, item_type, qty, unit_cost,
+        (transaction_id, product_id, item_name, category_name, item_type, qty, unit_cost, line_cost,
          unit_price, admin_fee, line_total, line_profit, item_note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     const updateStockStmt = db.prepare(
@@ -382,7 +400,7 @@ export function checkoutTransaction(
     const adjustedPriceItems: string[] = [];
 
     for (const line of preparedLines) {
-      insertItemStmt.run(
+      const itemRes = insertItemStmt.run(
         transactionId,
         line.productId,
         line.itemName,
@@ -390,6 +408,7 @@ export function checkoutTransaction(
         line.itemType,
         line.qty,
         line.unitCost,
+        line.lineCost,
         line.unitPrice,
         line.adminFee,
         line.lineTotal,
@@ -397,11 +416,23 @@ export function checkoutTransaction(
         line.itemNote
       );
 
+      const transactionItemId = Number(itemRes.lastInsertRowid);
+
       if (line.priceAdjusted) {
         adjustedPriceItems.push(`${line.itemName} (Rp${line.unitPrice.toLocaleString('id-ID')})`);
       }
 
       if (line.trackStock && line.productId !== null) {
+        if (line.fifoAllocations.length > 0) {
+          recordTransactionItemBatches(
+            db,
+            transactionId,
+            transactionItemId,
+            line.productId,
+            line.fifoAllocations
+          );
+        }
+
         const before = runningStockMap.has(line.productId)
           ? runningStockMap.get(line.productId)!
           : line.stockBefore;

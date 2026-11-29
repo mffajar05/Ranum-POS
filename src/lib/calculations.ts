@@ -79,6 +79,8 @@ export interface LineCalcInput {
   itemType: ItemType;
   qty: number;
   unitCost: number;
+  /** Opsional: total modal baris eksak (digunakan saat pemotongan stok lintas batch FIFO) */
+  exactLineCost?: number;
   /** Untuk PRODUCT/SERVICE/CUSTOM: harga satuan. Untuk PPOB: nominal tagihan (base_amount) */
   unitPrice: number;
   /** Khusus PPOB: biaya admin/jasa */
@@ -110,10 +112,16 @@ export function calculateLineAmounts(input: LineCalcInput): LineCalcResult {
     };
   }
 
+  const lineTotal = unitPrice * qty;
+  const lineCost =
+    input.exactLineCost !== undefined
+      ? Math.max(0, toIntRupiah(input.exactLineCost))
+      : unitCost * qty;
+
   return {
-    lineTotal: unitPrice * qty,
-    lineCost: unitCost * qty,
-    lineProfit: (unitPrice - unitCost) * qty
+    lineTotal,
+    lineCost,
+    lineProfit: lineTotal - lineCost
   };
 }
 

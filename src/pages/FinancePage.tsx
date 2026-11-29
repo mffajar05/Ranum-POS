@@ -263,8 +263,9 @@ export function FinancePage() {
                     {formatRupiah(report.totalExpenses)}
                   </p>
                   <p className="mt-1 text-[11px] text-text-muted tabular-nums">
-                    Tunai {formatRupiah(report.cashFlow.outCash)} • Transfer{' '}
-                    {formatRupiah(report.cashFlow.outTransfer)}
+                    {report.stockPurchaseTotal > 0
+                      ? `Di luar Belanja Stok ${formatRupiah(report.stockPurchaseTotal)} (Arus Kas)`
+                      : 'Beban operasional murni periode ini'}
                   </p>
                 </div>
 
@@ -355,6 +356,16 @@ export function FinancePage() {
                         {formatRupiah(report.netProfit)}
                       </span>
                     </div>
+                    {report.stockPurchaseTotal > 0 && (
+                      <div className="flex items-center justify-between gap-2 pt-2.5 text-xs text-text-muted">
+                        <span>
+                          Info: Belanja / Kulakan Stok (Aset Persediaan • masuk Arus Kas)
+                        </span>
+                        <span className="font-semibold text-brand-navy tabular-nums">
+                          {formatRupiah(report.stockPurchaseTotal)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 

@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type {
   AuditActionType,
   MarginType,
+  StockBatchItem,
   StockDirection,
   StockLogFilter,
   StockLogItem,
@@ -12,6 +13,12 @@ import type {
 import { calculateSellPrice, toIntRupiah } from '../../src/lib/calculations';
 import { logActivity } from './audit.service';
 import { getStoreSettings } from './auth.service';
+import {
+  consumeStockFifo,
+  createStockBatch,
+  getSurplusAdjustmentUnitCost,
+  listStockBatchesInternal
+} from './fifo.service';
 import { requireOwner } from './rbac.service';
 import { upsertSupplierPriceInternal } from './supplier.service';
 
@@ -23,7 +30,13 @@ export function getStockSummary(db: DatabaseSync, actor: UserPublic | null): Sto
       `SELECT
         COUNT(*) AS totalTrackedProducts,
         SUM(CASE WHEN stock <= min_stock THEN 1 ELSE 0 END) AS lowStockCount,
-        COALESCE(SUM(CASE WHEN stock > 0 THEN stock * cost_price ELSE 0 END), 0) AS totalInventoryAssetValue
+        COALESCE(
+          (SELECT SUM(sb.qty_remaining * sb.unit_cost)
+           FROM stock_batches sb
+           JOIN products p2 ON p2.id = sb.product_id
+           WHERE p2.track_stock = 1 AND p2.is_active = 1 AND sb.qty_remaining > 0),
+          0
+        ) AS totalInventoryAssetValue
       FROM products
       WHERE track_stock = 1 AND is_active = 1`
     )
@@ -38,6 +51,16 @@ export function getStockSummary(db: DatabaseSync, actor: UserPublic | null): Sto
     lowStockCount: Number(row.lowStockCount ?? 0),
     totalInventoryAssetValue: Number(row.totalInventoryAssetValue ?? 0)
   };
+}
+
+export function listStockBatches(
+  db: DatabaseSync,
+  actor: UserPublic | null,
+  productId?: number | null,
+  includeExhausted = false
+): StockBatchItem[] {
+  requireOwner(actor);
+  return listStockBatchesInternal(db, productId, includeExhausted);
 }
 
 export function listStockLogs(
@@ -192,25 +215,6 @@ export function recordStockMovement(
       actionType = 'STOCK_ADJUSTMENT';
     }
 
-    const costUpdated =
-      input.reason === 'RESTOCK' && input.newCostPrice !== undefined && input.newCostPrice !== null;
-    const effectiveCostPrice = costUpdated
-      ? Math.max(0, toIntRupiah(input.newCostPrice!))
-      : product.cost_price;
-
-    // Jika harga modal diperbarui saat Restok pada produk bermargin otomatis (PERCENT / FIXED),
-    // otomatis hitung ulang harga jual agar produk tidak diam-diam terjual di bawah modal baru.
-    const settings = getStoreSettings(db);
-    const nextSellPrice = costUpdated
-      ? calculateSellPrice(
-          effectiveCostPrice,
-          product.margin_type,
-          product.margin_value,
-          settings.price_rounding_step,
-          product.sell_price
-        )
-      : product.sell_price;
-
     let resolvedSupplierId: number | null = null;
     let resolvedSupplierName: string | null = null;
     if (input.reason === 'RESTOCK') {
@@ -230,11 +234,84 @@ export function recordStockMovement(
       resolvedSupplierName = sup.name;
     }
 
+    let unitCostSnapshot = product.cost_price;
+    let nextRefCostPrice = product.cost_price;
+    let nextSellPrice = product.sell_price;
+    let totalCostImpact: number | undefined;
+    let createdSurplusCost: number | null = null;
+
+    if (input.reason === 'RESTOCK') {
+      const rawBuyPrice =
+        input.buyPrice !== undefined && input.buyPrice !== null
+          ? input.buyPrice
+          : input.newCostPrice !== undefined && input.newCostPrice !== null
+            ? input.newCostPrice
+            : product.cost_price;
+      const buyPrice = Math.max(0, toIntRupiah(rawBuyPrice));
+      unitCostSnapshot = buyPrice;
+      totalCostImpact = qty * buyPrice;
+
+      const hasExplicitPriceInput =
+        (input.buyPrice !== undefined && input.buyPrice !== null) ||
+        (input.newCostPrice !== undefined && input.newCostPrice !== null);
+
+      // Kebijakan Harga Jual:
+      // - Saat harga beli turun/tetap: default TIDAK menurunkan harga jual katalog agar harga toko stabil.
+      // - Saat harga beli naik pada produk bermargin otomatis: default menyesuaikan harga jual (kecuali dimatikan owner).
+      const shouldUpdateSellPrice =
+        input.updateSellPrice !== undefined
+          ? Boolean(input.updateSellPrice)
+          : hasExplicitPriceInput &&
+            buyPrice > product.cost_price &&
+            product.margin_type !== 'MANUAL';
+
+      if (shouldUpdateSellPrice) {
+        const settings = getStoreSettings(db);
+        const manualTarget =
+          input.newSellPrice !== undefined && input.newSellPrice !== null
+            ? Math.max(0, toIntRupiah(input.newSellPrice))
+            : product.sell_price;
+
+        nextRefCostPrice = buyPrice;
+        nextSellPrice =
+          input.newSellPrice !== undefined &&
+          input.newSellPrice !== null &&
+          product.margin_type === 'MANUAL'
+            ? manualTarget
+            : calculateSellPrice(
+                buyPrice,
+                product.margin_type,
+                product.margin_value,
+                settings.price_rounding_step,
+                manualTarget
+              );
+      } else {
+        nextSellPrice = product.sell_price;
+        nextRefCostPrice =
+          product.cost_price === 0 && buyPrice > 0 ? buyPrice : product.cost_price;
+      }
+    } else if (input.reason === 'INTERNAL_USE' || input.reason === 'DAMAGED_LOST') {
+      const fifoOut = consumeStockFifo(db, product.id, qty, product.cost_price);
+      unitCostSnapshot = fifoOut.weightedUnitCost;
+      totalCostImpact = fifoOut.totalCost;
+    } else {
+      // ADJUSTMENT / Opname
+      if (changeQty < 0) {
+        const fifoAdj = consumeStockFifo(db, product.id, Math.abs(changeQty), product.cost_price);
+        unitCostSnapshot = fifoAdj.weightedUnitCost;
+        totalCostImpact = fifoAdj.totalCost;
+      } else if (changeQty > 0) {
+        createdSurplusCost = getSurplusAdjustmentUnitCost(db, product.id, product.cost_price);
+        unitCostSnapshot = createdSurplusCost;
+        totalCostImpact = changeQty * createdSurplusCost;
+      }
+    }
+
     db.prepare(
       `UPDATE products
        SET stock = ?, cost_price = ?, sell_price = ?, updated_at = datetime('now', 'localtime')
        WHERE id = ?`
-    ).run(stockAfter, effectiveCostPrice, nextSellPrice, product.id);
+    ).run(stockAfter, nextRefCostPrice, nextSellPrice, product.id);
 
     const logRes = db
       .prepare(
@@ -251,7 +328,7 @@ export function recordStockMovement(
         product.stock,
         changeQty,
         stockAfter,
-        effectiveCostPrice,
+        unitCostSnapshot,
         input.reason,
         resolvedSupplierId,
         resolvedSupplierName,
@@ -260,12 +337,37 @@ export function recordStockMovement(
 
     const stockLogId = Number(logRes.lastInsertRowid);
 
+    // Catat batch stok baru pada stock_batches (FIFO) untuk RESTOCK maupun surplus ADJUSTMENT
+    if (input.reason === 'RESTOCK') {
+      createStockBatch(db, {
+        productId: product.id,
+        supplierId: resolvedSupplierId,
+        supplierName: resolvedSupplierName,
+        sourceReason: 'RESTOCK',
+        qtyAdded: qty,
+        stockBefore: product.stock,
+        unitCost: unitCostSnapshot,
+        stockLogId,
+        note: note || null
+      });
+    } else if (input.reason === 'ADJUSTMENT' && changeQty > 0 && createdSurplusCost !== null) {
+      createStockBatch(db, {
+        productId: product.id,
+        sourceReason: 'ADJUSTMENT',
+        qtyAdded: changeQty,
+        stockBefore: product.stock,
+        unitCost: createdSurplusCost,
+        stockLogId,
+        note: note || null
+      });
+    }
+
     // Otomatis catat/perbarui harga beli supplier pada tabel pembanding harga saat RESTOCK
-    if (input.reason === 'RESTOCK' && resolvedSupplierId !== null && effectiveCostPrice > 0) {
+    if (input.reason === 'RESTOCK' && resolvedSupplierId !== null && unitCostSnapshot > 0) {
       upsertSupplierPriceInternal(db, {
         supplierId: resolvedSupplierId,
         productId: product.id,
-        buyPrice: effectiveCostPrice,
+        buyPrice: unitCostSnapshot,
         note: note || null,
         markRestockNow: true
       });
@@ -284,16 +386,18 @@ export function recordStockMovement(
         stockBefore: product.stock,
         changeQty,
         stockAfter,
-        unitCostSnapshot: effectiveCostPrice,
+        unitCostSnapshot,
+        totalCostImpact,
+        sellPriceAfter: nextSellPrice,
         supplierId: resolvedSupplierId,
         supplierName: resolvedSupplierName,
         note: note || null
       }
     });
 
-    // Opsi langsung catat sebagai Pengeluaran Belanja Stok pada saat RESTOCK
+    // Opsi langsung catat sebagai Kas Keluar Belanja Stok pada saat RESTOCK
     if (input.reason === 'RESTOCK' && input.recordAsExpense) {
-      const totalSpend = qty * effectiveCostPrice;
+      const totalSpend = qty * unitCostSnapshot;
       if (totalSpend > 0) {
         const payMethod = input.expensePaymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH';
         const supplierSuffix = resolvedSupplierName ? ` — Supplier: ${resolvedSupplierName}` : '';

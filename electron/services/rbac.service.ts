@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Category, OwnerProduct, PublicProduct, UserPublic } from '../../src/types/pos';
+import { OWNER_PRODUCT_FIFO_SELECT } from './fifo.service';
 
 export class ForbiddenError extends Error {
   constructor(message = 'Akses ditolak: fitur ini khusus untuk Pemilik Toko.') {
@@ -46,13 +47,7 @@ export function listProductsForRole(
 
   if (authed.role === 'OWNER') {
     const stmt = db.prepare(`
-      SELECT
-        p.id, p.sku, p.name, p.category_id, c.name AS category_name,
-        p.item_type, p.unit, p.cost_price, p.margin_type, p.margin_value,
-        p.sell_price, p.track_stock, p.stock, p.min_stock, p.is_active,
-        p.created_at, p.updated_at
-      FROM products p
-      JOIN categories c ON c.id = p.category_id
+      ${OWNER_PRODUCT_FIFO_SELECT}
       ORDER BY c.sort_order ASC, p.name ASC
     `);
     return stmt.all() as unknown as OwnerProduct[];

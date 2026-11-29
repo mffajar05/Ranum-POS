@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Sparkles, Truck, X } from 'lucide-react';
+import { AlertTriangle, Layers, Sparkles, Truck, X } from 'lucide-react';
 import type {
   ExpensePaymentMethod,
   OwnerProduct,
@@ -7,7 +7,9 @@ import type {
   StockMovementInput,
   Supplier
 } from '@/types/pos';
+import { calculateSellPrice } from '@/lib/calculations';
 import { formatRupiah } from '@/lib/format';
+import { useSettingsStore } from '@/store/useSettingsStore';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { NumberInput } from '@/components/ui/NumberInput';
 
@@ -34,13 +36,17 @@ export function StockMovementModal({
   onJumpToSuppliers,
   onSubmit
 }: StockMovementModalProps) {
+  const roundingStep = useSettingsStore((s) => s.settings?.price_rounding_step ?? 100);
+
   const [productId, setProductId] = useState<number>(trackedProducts[0]?.id ?? 0);
   const [supplierId, setSupplierId] = useState<number | ''>('');
   const [outReason, setOutReason] = useState<'INTERNAL_USE' | 'DAMAGED_LOST'>('INTERNAL_USE');
   const [quantity, setQuantity] = useState<number>(1);
   const [note, setNote] = useState('');
-  const [updateCost, setUpdateCost] = useState(false);
-  const [newCostPrice, setNewCostPrice] = useState<number>(0);
+  const [buyPrice, setBuyPrice] = useState<number>(0);
+  const [updateSellPrice, setUpdateSellPrice] = useState(false);
+  const [userTouchedSellToggle, setUserTouchedSellToggle] = useState(false);
+  const [manualNewSellPrice, setManualNewSellPrice] = useState<number>(0);
   const [recordAsExpense, setRecordAsExpense] = useState(false);
   const [expensePaymentMethod, setExpensePaymentMethod] = useState<ExpensePaymentMethod>('CASH');
   const [submitting, setSubmitting] = useState(false);
@@ -56,21 +62,38 @@ export function StockMovementModal({
       ? productComparison?.offers.find((o) => o.supplier_id === supplierId)
       : undefined;
 
+  const computeAutoSellFlag = (prod: OwnerProduct | undefined, nextBuy: number): boolean => {
+    if (!prod) return false;
+    return prod.margin_type !== 'MANUAL' && nextBuy > prod.cost_price;
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     setPendingInput(null);
     const first = trackedProducts[0];
     const firstSup = suppliers.find((s) => s.is_active === 1);
+    const initialSupId = mode === 'RESTOCK' && firstSup ? firstSup.id : '';
+    const firstComp = first ? comparisons.find((c) => c.product_id === first.id) : undefined;
+    const firstOffer =
+      initialSupId !== ''
+        ? firstComp?.offers.find((o) => o.supplier_id === initialSupId)
+        : undefined;
+    const initialBuyPrice = firstOffer
+      ? firstOffer.buy_price
+      : (first?.avg_cost_price ?? first?.cost_price ?? 0);
+
     setProductId(first?.id ?? 0);
-    setSupplierId(mode === 'RESTOCK' && firstSup ? firstSup.id : '');
+    setSupplierId(initialSupId);
     setOutReason('INTERNAL_USE');
     setQuantity(mode === 'ADJUSTMENT' ? Math.max(0, first?.stock ?? 0) : 1);
     setNote('');
-    setUpdateCost(false);
-    setNewCostPrice(first?.cost_price ?? 0);
+    setBuyPrice(initialBuyPrice);
+    setUserTouchedSellToggle(false);
+    setUpdateSellPrice(computeAutoSellFlag(first, initialBuyPrice));
+    setManualNewSellPrice(first?.sell_price ?? 0);
     setRecordAsExpense(false);
     setExpensePaymentMethod('CASH');
-  }, [isOpen, mode, trackedProducts, suppliers]);
+  }, [isOpen, mode, trackedProducts, suppliers, comparisons]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -85,7 +108,7 @@ export function StockMovementModal({
 
   const title =
     mode === 'RESTOCK'
-      ? 'Catat Stok Masuk (Restok / Kulakan)'
+      ? 'Catat Stok Masuk (Restok / Batch FIFO)'
       : mode === 'OUT'
         ? 'Catat Stok Keluar Non-Penjualan'
         : 'Opname / Penyesuaian Stok Fisik';
@@ -93,17 +116,76 @@ export function StockMovementModal({
   const handleProductChange = (id: number) => {
     setProductId(id);
     const prod = trackedProducts.find((p) => p.id === id);
-    if (prod) {
-      setNewCostPrice(prod.cost_price);
-      if (mode === 'ADJUSTMENT') {
-        setQuantity(Math.max(0, prod.stock));
-      }
+    if (!prod) return;
+
+    const comp = comparisons.find((c) => c.product_id === id);
+    const offer =
+      supplierId !== '' ? comp?.offers.find((o) => o.supplier_id === supplierId) : undefined;
+    const nextBuy = offer ? offer.buy_price : (prod.avg_cost_price ?? prod.cost_price);
+
+    setBuyPrice(nextBuy);
+    setManualNewSellPrice(prod.sell_price);
+    setUserTouchedSellToggle(false);
+    setUpdateSellPrice(computeAutoSellFlag(prod, nextBuy));
+    if (mode === 'ADJUSTMENT') {
+      setQuantity(Math.max(0, prod.stock));
     }
   };
 
-  const effectiveUnitCost = updateCost ? newCostPrice : (selectedProduct?.cost_price ?? 0);
-  const estimatedExpense = mode === 'RESTOCK' ? Math.max(0, quantity * effectiveUnitCost) : 0;
-  const restockMissingSupplier = mode === 'RESTOCK' && (activeSuppliers.length === 0 || supplierId === '');
+  const handleBuyPriceChange = (nextVal: number) => {
+    setBuyPrice(nextVal);
+    if (!userTouchedSellToggle) {
+      setUpdateSellPrice(computeAutoSellFlag(selectedProduct, nextVal));
+    }
+  };
+
+  const nextAutoSellPrice = selectedProduct
+    ? calculateSellPrice(
+        buyPrice,
+        selectedProduct.margin_type,
+        selectedProduct.margin_value,
+        roundingStep,
+        manualNewSellPrice
+      )
+    : 0;
+
+  const projectedSellPrice = selectedProduct
+    ? updateSellPrice
+      ? selectedProduct.margin_type === 'MANUAL'
+        ? manualNewSellPrice
+        : nextAutoSellPrice
+      : selectedProduct.sell_price
+    : 0;
+
+  const estimatedExpense = mode === 'RESTOCK' ? Math.max(0, quantity * buyPrice) : 0;
+  const restockMissingSupplier =
+    mode === 'RESTOCK' && (activeSuppliers.length === 0 || supplierId === '');
+
+  const projectedAfter = selectedProduct
+    ? mode === 'RESTOCK'
+      ? selectedProduct.stock + quantity
+      : mode === 'OUT'
+        ? selectedProduct.stock - quantity
+        : quantity
+    : 0;
+
+  // Simulasi nilai aset FIFO sesudah restok
+  const currentAssetValue = selectedProduct
+    ? (selectedProduct.stock_asset_value ??
+      Math.max(0, selectedProduct.stock) * selectedProduct.cost_price)
+    : 0;
+  const addedBatchRemainingQty =
+    selectedProduct && selectedProduct.stock < 0
+      ? Math.max(0, selectedProduct.stock + quantity)
+      : Math.max(0, quantity);
+  const projectedAssetValue = currentAssetValue + addedBatchRemainingQty * Math.max(0, buyPrice);
+  const projectedAvgCost =
+    projectedAfter > 0 ? Math.round(projectedAssetValue / projectedAfter) : buyPrice;
+
+  const refCost = selectedProduct?.cost_price ?? 0;
+  const isCheaperThanRef = selectedProduct ? buyPrice > 0 && buyPrice < refCost : false;
+  const isHigherThanRef = selectedProduct ? buyPrice > refCost : false;
+  const isBuyAboveCurrentSell = selectedProduct ? buyPrice >= selectedProduct.sell_price : false;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -116,7 +198,10 @@ export function StockMovementModal({
       quantity,
       note: note.trim(),
       supplierId: mode === 'RESTOCK' && supplierId !== '' ? supplierId : null,
-      newCostPrice: mode === 'RESTOCK' && updateCost ? newCostPrice : null,
+      buyPrice: mode === 'RESTOCK' ? buyPrice : null,
+      newCostPrice: mode === 'RESTOCK' ? buyPrice : null,
+      updateSellPrice: mode === 'RESTOCK' ? updateSellPrice : false,
+      newSellPrice: mode === 'RESTOCK' && updateSellPrice ? projectedSellPrice : null,
       recordAsExpense: mode === 'RESTOCK' ? recordAsExpense : false,
       expensePaymentMethod
     });
@@ -133,14 +218,6 @@ export function StockMovementModal({
       setSubmitting(false);
     }
   };
-
-  const projectedAfter = selectedProduct
-    ? mode === 'RESTOCK'
-        ? selectedProduct.stock + quantity
-        : mode === 'OUT'
-          ? selectedProduct.stock - quantity
-          : quantity
-    : 0;
 
   return (
     <div
@@ -222,7 +299,9 @@ export function StockMovementModal({
                       if (val !== '' && productComparison) {
                         const offer = productComparison.offers.find((o) => o.supplier_id === val);
                         if (offer) {
-                          setNewCostPrice(offer.buy_price);
+                          setUserTouchedSellToggle(false);
+                          setBuyPrice(offer.buy_price);
+                          setUpdateSellPrice(computeAutoSellFlag(selectedProduct, offer.buy_price));
                         }
                       }
                     }}
@@ -249,7 +328,8 @@ export function StockMovementModal({
                       {selectedSupplierOffer && (
                         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-text-muted">
                           <span>
-                            Harga di <strong>{selectedSupplierOffer.supplier_name}</strong>:{' '}
+                            Harga terakhir di{' '}
+                            <strong>{selectedSupplierOffer.supplier_name}</strong>:{' '}
                             <span className="font-semibold text-text-primary tabular-nums">
                               {formatRupiah(selectedSupplierOffer.buy_price)}
                             </span>
@@ -261,12 +341,15 @@ export function StockMovementModal({
                               </span>
                             )}
                           </span>
-                          {(!updateCost || newCostPrice !== selectedSupplierOffer.buy_price) && (
+                          {buyPrice !== selectedSupplierOffer.buy_price && (
                             <button
                               type="button"
                               onClick={() => {
-                                setUpdateCost(true);
-                                setNewCostPrice(selectedSupplierOffer.buy_price);
+                                setUserTouchedSellToggle(false);
+                                setBuyPrice(selectedSupplierOffer.buy_price);
+                                setUpdateSellPrice(
+                                  computeAutoSellFlag(selectedProduct, selectedSupplierOffer.buy_price)
+                                );
                               }}
                               className="rounded-md bg-accent-teal/20 px-2 py-0.5 font-semibold text-accent-teal hover:bg-accent-teal/30"
                             >
@@ -314,70 +397,145 @@ export function StockMovementModal({
             </div>
           )}
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-text-primary">
-              {mode === 'ADJUSTMENT'
-                ? `Jumlah Stok Fisik Aktual di Rak (${selectedProduct?.unit ?? 'pcs'}) *`
-                : `Jumlah (${selectedProduct?.unit ?? 'pcs'}) *`}
-            </label>
-            <NumberInput
-              required
-              min={mode === 'ADJUSTMENT' ? 0 : 1}
-              max={
-                mode === 'OUT' && selectedProduct
-                  ? Math.max(1, selectedProduct.stock)
-                  : undefined
-              }
-              value={quantity}
-              onValueChange={setQuantity}
-              placeholder={mode === 'ADJUSTMENT' ? '0' : '1'}
-              className="input-ranum w-full px-3 py-2 text-sm font-semibold tabular-nums"
-            />
-            {selectedProduct && mode === 'ADJUSTMENT' && (
-              <p className="mt-1 text-xs text-text-muted tabular-nums">
-                Stok tercatat: {selectedProduct.stock} → Selisih:{' '}
-                <strong>
-                  {quantity - selectedProduct.stock >= 0
-                    ? `+${quantity - selectedProduct.stock}`
-                    : quantity - selectedProduct.stock}
-                </strong>
-              </p>
+          <div className={mode === 'RESTOCK' ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-text-primary">
+                {mode === 'ADJUSTMENT'
+                  ? `Jumlah Stok Fisik Aktual di Rak (${selectedProduct?.unit ?? 'pcs'}) *`
+                  : `Jumlah (${selectedProduct?.unit ?? 'pcs'}) *`}
+              </label>
+              <NumberInput
+                required
+                min={mode === 'ADJUSTMENT' ? 0 : 1}
+                max={
+                  mode === 'OUT' && selectedProduct
+                    ? Math.max(1, selectedProduct.stock)
+                    : undefined
+                }
+                value={quantity}
+                onValueChange={setQuantity}
+                placeholder={mode === 'ADJUSTMENT' ? '0' : '1'}
+                className="input-ranum w-full px-3 py-2 text-sm font-semibold tabular-nums"
+              />
+              {selectedProduct && mode === 'ADJUSTMENT' && (
+                <p className="mt-1 text-xs text-text-muted tabular-nums">
+                  Stok tercatat: {selectedProduct.stock} → Selisih:{' '}
+                  <strong>
+                    {quantity - selectedProduct.stock >= 0
+                      ? `+${quantity - selectedProduct.stock}`
+                      : quantity - selectedProduct.stock}
+                  </strong>
+                </p>
+              )}
+            </div>
+
+            {mode === 'RESTOCK' && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-text-primary">
+                  Harga Beli Satuan Nota (Rp) *
+                </label>
+                <NumberInput
+                  required
+                  min={0}
+                  emptyWhenZero
+                  value={buyPrice}
+                  onValueChange={handleBuyPriceChange}
+                  placeholder="Contoh: 900"
+                  className="input-ranum w-full px-3 py-2 text-sm font-bold text-brand-navy tabular-nums"
+                />
+              </div>
             )}
           </div>
 
-          {mode === 'RESTOCK' && (
+          {mode === 'RESTOCK' && selectedProduct && (
             <div className="space-y-3 rounded-xl border border-border-soft bg-subtle/60 p-3.5">
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-text-primary">
-                <input
-                  type="checkbox"
-                  checked={updateCost}
-                  onChange={(e) => setUpdateCost(e.target.checked)}
-                  className="h-4 w-4 accent-brand-orange"
-                />
-                <span>Perbarui Harga Modal terbaru</span>
-              </label>
+              {/* Preview Lapisan Batch FIFO */}
+              <div className="rounded-lg border border-border-soft bg-card p-3 text-xs">
+                <div className="flex items-center gap-1.5 font-bold text-brand-navy">
+                  <Layers className="h-3.5 w-3.5 text-brand-orange" />
+                  <span>Simulasi Batch Stok FIFO</span>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-text-muted tabular-nums">
+                  Batch baru:{' '}
+                  <strong className="text-text-primary">
+                    +{quantity} {selectedProduct.unit} × {formatRupiah(buyPrice)} ={' '}
+                    {formatRupiah(estimatedExpense)}
+                  </strong>
+                  . Nilai aset produk:{' '}
+                  <strong className="text-accent-teal">
+                    {formatRupiah(currentAssetValue)} → {formatRupiah(projectedAssetValue)}
+                  </strong>{' '}
+                  (rata-rata {formatRupiah(projectedAvgCost)}/{selectedProduct.unit}). Stok lama (
+                  {Math.max(0, selectedProduct.stock)} {selectedProduct.unit}) tidak ditimpa dan
+                  dipotong lebih dulu saat terjual.
+                </p>
+              </div>
 
-              {updateCost && (
-                <div>
-                  <label className="mb-1 block text-xs text-text-muted">
-                    Harga Modal Baru (Rp)
-                    {selectedProduct && selectedProduct.margin_type !== 'MANUAL' && (
-                      <span className="ml-1 text-[11px] text-accent-teal">
-                        • Harga jual otomatis menyesuaikan margin
+              {/* Kebijakan Harga Jual Katalog */}
+              <div className="space-y-2 border-t border-border-soft pt-2.5">
+                {isCheaperThanRef && (
+                  <p className="rounded-lg bg-accent-teal/10 px-2.5 py-1.5 text-[11px] text-accent-teal">
+                    Harga beli lebih hemat{' '}
+                    <strong>{formatRupiah(refCost - buyPrice)}</strong>/{selectedProduct.unit} dari
+                    modal acuan ({formatRupiah(refCost)}). Harga jual katalog tetap dipertahankan di{' '}
+                    <strong>{formatRupiah(selectedProduct.sell_price)}</strong> agar stabil &amp;
+                    menambah margin.
+                  </p>
+                )}
+
+                {isHigherThanRef && (
+                  <p
+                    className={`rounded-lg px-2.5 py-1.5 text-[11px] ${
+                      isBuyAboveCurrentSell
+                        ? 'bg-danger/10 font-semibold text-danger'
+                        : 'bg-brand-orange/10 text-brand-orange-hover'
+                    }`}
+                  >
+                    {isBuyAboveCurrentSell
+                      ? `Perhatian: Harga beli nota (${formatRupiah(buyPrice)}) mencapai/melebihi Harga Jual saat ini (${formatRupiah(selectedProduct.sell_price)})!`
+                      : `Harga beli naik dari modal acuan (${formatRupiah(refCost)} → ${formatRupiah(buyPrice)}).`}
+                  </p>
+                )}
+
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-text-primary">
+                  <input
+                    type="checkbox"
+                    checked={updateSellPrice}
+                    onChange={(e) => {
+                      setUserTouchedSellToggle(true);
+                      setUpdateSellPrice(e.target.checked);
+                    }}
+                    className="h-4 w-4 accent-brand-orange"
+                  />
+                  <span>
+                    Sesuaikan Harga Jual Katalog
+                    {selectedProduct.margin_type !== 'MANUAL' && (
+                      <span className="ml-1 font-bold text-brand-navy tabular-nums">
+                        ({formatRupiah(selectedProduct.sell_price)} →{' '}
+                        {formatRupiah(nextAutoSellPrice)})
                       </span>
                     )}
-                  </label>
-                  <NumberInput
-                    min={0}
-                    emptyWhenZero
-                    value={newCostPrice}
-                    onValueChange={setNewCostPrice}
-                    placeholder="0"
-                    className="input-ranum w-full bg-card px-3 py-1.5 text-sm font-semibold tabular-nums"
-                  />
-                </div>
-              )}
+                  </span>
+                </label>
 
+                {updateSellPrice && selectedProduct.margin_type === 'MANUAL' && (
+                  <div>
+                    <label className="mb-1 block text-xs text-text-muted">
+                      Harga Jual Katalog Baru (Rp)
+                    </label>
+                    <NumberInput
+                      min={0}
+                      emptyWhenZero
+                      value={manualNewSellPrice}
+                      onValueChange={setManualNewSellPrice}
+                      placeholder="0"
+                      className="input-ranum w-full bg-card px-3 py-1.5 text-sm font-semibold tabular-nums"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Opsi Kas Keluar Belanja Stok */}
               <div className="border-t border-border-soft pt-2.5">
                 <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-text-primary">
                   <input
@@ -387,16 +545,19 @@ export function StockMovementModal({
                     className="h-4 w-4 accent-brand-orange"
                   />
                   <span>
-                    Catat otomatis sebagai Pengeluaran Belanja Stok (
+                    Catat otomatis ke Arus Kas Belanja Stok (
                     <span className="tabular-nums text-brand-navy">
                       {formatRupiah(estimatedExpense)}
                     </span>
                     )
                   </span>
                 </label>
+                <p className="ml-6 mt-0.5 text-[11px] text-text-muted">
+                  Memotong Arus Kas sesuai metode bayar tanpa memotong Laba Bersih dua kali.
+                </p>
 
                 {recordAsExpense && (
-                  <div className="mt-2 flex gap-2">
+                  <div className="ml-6 mt-2 flex gap-2">
                     {(['CASH', 'TRANSFER'] as const).map((method) => (
                       <button
                         key={method}
@@ -460,7 +621,7 @@ export function StockMovementModal({
       <ConfirmDialog
         isOpen={Boolean(pendingInput)}
         title="Konfirmasi Mutasi Stok"
-        description="Perubahan jumlah stok akan langsung diperbarui dan tercatat permanen di Kartu Stok serta Log Aktivitas."
+        description="Perubahan jumlah stok & lapisan batch FIFO akan langsung disimpan dan tercatat di Kartu Stok serta Log Aktivitas."
         details={
           selectedProduct && pendingInput
             ? [
@@ -472,8 +633,22 @@ export function StockMovementModal({
                   label: 'Perubahan Stok',
                   value: `${selectedProduct.stock} → ${projectedAfter} ${selectedProduct.unit}`
                 },
+                ...(mode === 'RESTOCK'
+                  ? [
+                      {
+                        label: 'Batch FIFO Baru',
+                        value: `+${quantity} ${selectedProduct.unit} × ${formatRupiah(buyPrice)} (${formatRupiah(estimatedExpense)})`
+                      },
+                      {
+                        label: 'Harga Jual Katalog',
+                        value: pendingInput.updateSellPrice
+                          ? `${formatRupiah(selectedProduct.sell_price)} → ${formatRupiah(projectedSellPrice)}`
+                          : `Tetap ${formatRupiah(selectedProduct.sell_price)}`
+                      }
+                    ]
+                  : []),
                 ...(pendingInput.recordAsExpense
-                  ? [{ label: 'Pengeluaran Belanja', value: formatRupiah(estimatedExpense) }]
+                  ? [{ label: 'Kas Keluar Belanja', value: formatRupiah(estimatedExpense) }]
                   : []),
                 ...(pendingInput.note ? [{ label: 'Catatan', value: pendingInput.note }] : [])
               ]

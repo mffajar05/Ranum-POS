@@ -7,6 +7,7 @@ import type {
 } from '../../src/types/pos';
 import { toIntRupiah } from '../../src/lib/calculations';
 import { logActivity } from './audit.service';
+import { createStockBatch, getOwnerProductWithFifoById } from './fifo.service';
 import { requireOwner } from './rbac.service';
 
 function normalizeSku(raw?: string | null): string | null {
@@ -16,18 +17,7 @@ function normalizeSku(raw?: string | null): string | null {
 }
 
 function getOwnerProductById(db: DatabaseSync, id: number): OwnerProduct | undefined {
-  return db
-    .prepare(
-      `SELECT
-        p.id, p.sku, p.name, p.category_id, c.name AS category_name,
-        p.item_type, p.unit, p.cost_price, p.margin_type, p.margin_value,
-        p.sell_price, p.track_stock, p.stock, p.min_stock, p.is_active,
-        p.created_at, p.updated_at
-      FROM products p
-      JOIN categories c ON c.id = p.category_id
-      WHERE p.id = ?`
-    )
-    .get(id) as unknown as OwnerProduct | undefined;
+  return getOwnerProductWithFifoById(db, id);
 }
 
 export function createProduct(
@@ -91,11 +81,23 @@ export function createProduct(
     const newId = Number(res.lastInsertRowid);
 
     if (trackStock === 1 && initialStock > 0) {
-      db.prepare(
-        `INSERT INTO stock_logs
-          (product_id, user_id, user_name, direction, stock_before, change_qty, stock_after, unit_cost_snapshot, reason, note)
-         VALUES (?, ?, ?, 'IN', 0, ?, ?, ?, 'RESTOCK', 'Stok awal produk baru')`
-      ).run(newId, owner.id, owner.full_name, initialStock, initialStock, costPrice);
+      const logRes = db
+        .prepare(
+          `INSERT INTO stock_logs
+            (product_id, user_id, user_name, direction, stock_before, change_qty, stock_after, unit_cost_snapshot, reason, note)
+           VALUES (?, ?, ?, 'IN', 0, ?, ?, ?, 'RESTOCK', 'Stok awal produk baru')`
+        )
+        .run(newId, owner.id, owner.full_name, initialStock, initialStock, costPrice);
+
+      createStockBatch(db, {
+        productId: newId,
+        sourceReason: 'INITIAL',
+        qtyAdded: initialStock,
+        stockBefore: 0,
+        unitCost: costPrice,
+        stockLogId: Number(logRes.lastInsertRowid),
+        note: 'Stok awal produk baru'
+      });
     }
 
     logActivity(db, {
@@ -188,6 +190,28 @@ export function updateProduct(
       minStock,
       input.id
     );
+
+    // Bila produk baru diaktifkan pelacakan stoknya dan sudah memiliki stok > 0 tanpa batch, sinkronkan batch FIFO
+    if (trackStock === 1 && existing.stock > 0) {
+      const remRow = db
+        .prepare(
+          `SELECT COALESCE(SUM(qty_remaining), 0) AS totalRem
+           FROM stock_batches
+           WHERE product_id = ? AND qty_remaining > 0`
+        )
+        .get(input.id) as { totalRem: number };
+      const totalRem = Number(remRow.totalRem ?? 0);
+      if (totalRem < existing.stock) {
+        createStockBatch(db, {
+          productId: input.id,
+          sourceReason: 'MIGRATION',
+          qtyAdded: existing.stock - totalRem,
+          stockBefore: totalRem,
+          unitCost: costPrice,
+          note: 'Sinkronisasi stok saat mengaktifkan pelacakan FIFO'
+        });
+      }
+    }
 
     logActivity(db, {
       userId: owner.id,

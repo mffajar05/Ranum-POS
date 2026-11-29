@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS transaction_items (
     item_type TEXT NOT NULL CHECK (item_type IN ('PRODUCT', 'SERVICE', 'PPOB', 'CUSTOM')),
     qty INTEGER NOT NULL,
     unit_cost INTEGER NOT NULL DEFAULT 0,
+    line_cost INTEGER NOT NULL DEFAULT 0,
     unit_price INTEGER NOT NULL,
     admin_fee INTEGER NOT NULL DEFAULT 0,
     line_total INTEGER NOT NULL,
@@ -158,6 +159,38 @@ CREATE TABLE IF NOT EXISTS supplier_prices (
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS stock_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    supplier_id INTEGER,
+    supplier_name TEXT,
+    source_reason TEXT NOT NULL CHECK (source_reason IN ('INITIAL', 'RESTOCK', 'ADJUSTMENT', 'MIGRATION', 'VOID_RETURN')),
+    qty_initial INTEGER NOT NULL CHECK (qty_initial > 0),
+    qty_remaining INTEGER NOT NULL CHECK (qty_remaining >= 0),
+    unit_cost INTEGER NOT NULL CHECK (unit_cost >= 0),
+    stock_log_id INTEGER,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL,
+    FOREIGN KEY (stock_log_id) REFERENCES stock_logs(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS transaction_item_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    transaction_id INTEGER NOT NULL,
+    transaction_item_id INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+    batch_id INTEGER,
+    qty INTEGER NOT NULL CHECK (qty > 0),
+    unit_cost INTEGER NOT NULL CHECK (unit_cost >= 0),
+    line_cost INTEGER NOT NULL CHECK (line_cost >= 0),
+    FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+    FOREIGN KEY (transaction_item_id) REFERENCES transaction_items(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    FOREIGN KEY (batch_id) REFERENCES stock_batches(id) ON DELETE SET NULL
+);
+
 CREATE TABLE IF NOT EXISTS vouchers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     code TEXT NOT NULL UNIQUE,
@@ -211,6 +244,9 @@ CREATE INDEX IF NOT EXISTS idx_vouchers_active ON vouchers(is_active);
 CREATE INDEX IF NOT EXISTS idx_suppliers_active ON suppliers(is_active);
 CREATE INDEX IF NOT EXISTS idx_supplier_prices_product ON supplier_prices(product_id);
 CREATE INDEX IF NOT EXISTS idx_supplier_prices_supplier ON supplier_prices(supplier_id);
+CREATE INDEX IF NOT EXISTS idx_stock_batches_fifo ON stock_batches(product_id, qty_remaining, id);
+CREATE INDEX IF NOT EXISTS idx_tx_item_batches_tx ON transaction_item_batches(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_tx_item_batches_item ON transaction_item_batches(transaction_item_id);
 
 -- Proteksi append-only pada activity_logs (mencegah UPDATE & DELETE di level database)
 CREATE TRIGGER IF NOT EXISTS trg_activity_logs_no_update

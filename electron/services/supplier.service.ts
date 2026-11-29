@@ -378,7 +378,11 @@ export function getProductSupplierComparison(
         p.name AS product_name,
         p.sku AS product_sku,
         p.unit AS product_unit,
-        p.cost_price AS product_cost_price,
+        CASE
+          WHEN p.track_stock = 1 AND COALESCE(bf.total_rem_qty, 0) > 0
+            THEN CAST(ROUND(CAST(bf.stock_asset_value AS REAL) / bf.total_rem_qty) AS INTEGER)
+          ELSE p.cost_price
+        END AS product_cost_price,
         sp.buy_price,
         sp.last_restock_at,
         sp.note,
@@ -386,6 +390,15 @@ export function getProductSupplierComparison(
        FROM supplier_prices sp
        JOIN suppliers s ON s.id = sp.supplier_id
        JOIN products p ON p.id = sp.product_id
+       LEFT JOIN (
+         SELECT
+           product_id,
+           SUM(qty_remaining) AS total_rem_qty,
+           SUM(qty_remaining * unit_cost) AS stock_asset_value
+         FROM stock_batches
+         WHERE qty_remaining > 0
+         GROUP BY product_id
+       ) bf ON bf.product_id = p.id
        ${whereClause}
        ORDER BY lower(p.name) ASC, s.is_active DESC, sp.buy_price ASC, sp.updated_at DESC`
     )

@@ -14,6 +14,7 @@ import { useToastStore } from '@/store/useToastStore';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { CategoryManagerModal } from '@/components/products/CategoryManagerModal';
 import { ProductFormModal } from '@/components/products/ProductFormModal';
+import { StockBatchesModal } from '@/components/inventory/StockBatchesModal';
 import { StockMovementTab } from '@/components/inventory/StockMovementTab';
 import { SupplierTab } from '@/components/inventory/SupplierTab';
 
@@ -32,6 +33,7 @@ export function ProductsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<OwnerProduct | null>(null);
+  const [batchInspectorProduct, setBatchInspectorProduct] = useState<OwnerProduct | null>(null);
   const [toggleTarget, setToggleTarget] = useState<OwnerProduct | null>(null);
   const [toggling, setToggling] = useState(false);
 
@@ -259,7 +261,14 @@ export function ProductsPage() {
                 </thead>
                 <tbody className="divide-y divide-border-soft">
                   {filteredProducts.map((p) => {
-                    const stats = calculateMarginStats(p.cost_price, p.sell_price);
+                    const effectiveCost =
+                      p.track_stock === 1 && p.stock > 0
+                        ? (p.avg_cost_price ?? p.cost_price)
+                        : p.cost_price;
+                    const stats = calculateMarginStats(effectiveCost, p.sell_price);
+                    const activeBatches = p.active_batch_count ?? 0;
+                    const hasHighCostBatchRisk =
+                      p.track_stock === 1 && p.stock > 0 && (p.max_batch_cost ?? 0) > p.sell_price;
                     const isLowStock = p.track_stock === 1 && p.stock <= p.min_stock;
                     return (
                       <tr
@@ -284,21 +293,55 @@ export function ProductsPage() {
                             {p.category_name}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right text-xs text-text-muted tabular-nums">
-                          {formatRupiah(p.cost_price)}
+                        <td className="whitespace-nowrap px-4 py-3 text-right text-xs tabular-nums">
+                          <div className="flex flex-col items-end gap-1">
+                            <span className="font-semibold text-text-primary">
+                              {formatRupiah(effectiveCost)}
+                            </span>
+                            {p.track_stock === 1 && activeBatches > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setBatchInspectorProduct(p)}
+                                title="Klik untuk melihat rincian lapisan batch stok FIFO & supplier"
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                                  activeBatches > 1
+                                    ? 'bg-brand-orange/15 text-brand-orange hover:bg-brand-orange/25'
+                                    : 'bg-subtle text-text-muted hover:bg-border-soft hover:text-text-primary'
+                                }`}
+                              >
+                                <Layers className="h-3 w-3" />
+                                <span>
+                                  {activeBatches > 1
+                                    ? `${activeBatches} batch (rata-rata)`
+                                    : '1 batch'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right font-bold text-brand-navy tabular-nums">
                           {formatRupiah(p.sell_price)}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right text-xs tabular-nums">
-                          <span
-                            className={`inline-flex items-center gap-1 font-semibold ${
-                              stats.isBelowCost ? 'text-danger' : 'text-accent-teal'
-                            }`}
-                          >
-                            {stats.isBelowCost && <AlertTriangle className="h-3.5 w-3.5" />}
-                            {formatRupiah(stats.profit)} ({stats.percent}%)
-                          </span>
+                          <div className="flex flex-col items-end gap-0.5">
+                            <span
+                              className={`inline-flex items-center gap-1 font-semibold ${
+                                stats.isBelowCost ? 'text-danger' : 'text-accent-teal'
+                              }`}
+                            >
+                              {stats.isBelowCost && <AlertTriangle className="h-3.5 w-3.5" />}
+                              {formatRupiah(stats.profit)} ({stats.percent}%)
+                            </span>
+                            {!stats.isBelowCost && hasHighCostBatchRisk && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-danger"
+                                title={`Ada batch stok aktif dengan modal ${formatRupiah(p.max_batch_cost ?? 0)} di atas harga jual`}
+                              >
+                                <AlertTriangle className="h-3 w-3" />
+                                <span>Batch maks {formatRupiah(p.max_batch_cost ?? 0)}</span>
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right text-xs tabular-nums">
                           {p.track_stock === 1 ? (
@@ -434,6 +477,12 @@ export function ProductsPage() {
         categories={categories}
         onClose={() => setIsCategoryModalOpen(false)}
         onChanged={loadData}
+      />
+
+      <StockBatchesModal
+        isOpen={Boolean(batchInspectorProduct)}
+        product={batchInspectorProduct}
+        onClose={() => setBatchInspectorProduct(null)}
       />
 
       {/* Konfirmasi Nonaktifkan / Aktifkan Produk */}

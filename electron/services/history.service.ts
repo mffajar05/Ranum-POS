@@ -7,6 +7,7 @@ import type {
   UserPublic
 } from '../../src/types/pos';
 import { logActivity } from './audit.service';
+import { restoreTransactionBatchesOnVoid } from './fifo.service';
 import { ForbiddenError, requireAuthenticated, requireOwner } from './rbac.service';
 
 /**
@@ -119,7 +120,7 @@ export function getTransactionDetail(
   }
 
   const ownerItemCols =
-    authed.role === 'OWNER' ? ', unit_cost, line_profit' : '';
+    authed.role === 'OWNER' ? ', unit_cost, line_cost, line_profit' : '';
 
   const items = db
     .prepare(
@@ -246,6 +247,13 @@ export function voidTransaction(
         `Pengembalian Batal ${tx.invoice_number}: ${reason}`
       );
     }
+
+    restoreTransactionBatchesOnVoid(db, {
+      transactionId,
+      saleDeductions,
+      finalStockMap: runningStock,
+      note: `Pengembalian Batal ${tx.invoice_number}: ${reason}`
+    });
 
     if (tx.voucher_id !== null) {
       db.prepare(

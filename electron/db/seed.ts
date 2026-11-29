@@ -262,11 +262,16 @@ export function seedInitialData(db: DatabaseSync, options: SeedOptions = {}): vo
       (sku, name, category_id, item_type, unit, cost_price, margin_type, margin_value, sell_price, track_stock, stock, min_stock)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const insertInitialBatch = db.prepare(`
+    INSERT INTO stock_batches
+      (product_id, source_reason, qty_initial, qty_remaining, unit_cost, note)
+    VALUES (?, 'INITIAL', ?, ?, ?, 'Stok awal produk contoh')
+  `);
 
   for (const prod of DEFAULT_PRODUCTS) {
     const cat = getCategoryId.get(prod.category_slug) as { id: number } | undefined;
     if (!cat) continue;
-    insertProduct.run(
+    const res = insertProduct.run(
       prod.sku,
       prod.name,
       cat.id,
@@ -280,5 +285,9 @@ export function seedInitialData(db: DatabaseSync, options: SeedOptions = {}): vo
       prod.stock,
       prod.min_stock
     );
+    const newProdId = Number(res.lastInsertRowid);
+    if (prod.track_stock === 1 && prod.stock > 0) {
+      insertInitialBatch.run(newProdId, prod.stock, prod.stock, prod.cost_price);
+    }
   }
 }

@@ -71,6 +71,7 @@ import { updateCategoryDefaults, updateStoreSettings } from './services/settings
 import {
   buildStockLogsCsv,
   getStockSummary,
+  listStockBatches,
   listStockLogs,
   recordStockMovement
 } from './services/stock.service';
@@ -387,6 +388,18 @@ function registerIpcHandlers(): void {
       return fail(err);
     }
   });
+
+  ipcMain.handle(
+    'pos:listStockBatches',
+    async (_event, productId?: number | null, includeExhausted?: boolean) => {
+      try {
+        const { db } = ensureDb();
+        return ok(listStockBatches(db, currentSessionUser, productId, includeExhausted));
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
 
   ipcMain.handle('pos:recordStockMovement', async (_event, input: StockMovementInput) => {
     try {

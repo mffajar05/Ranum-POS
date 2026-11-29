@@ -6,6 +6,7 @@ import {
   Boxes,
   ClipboardCheck,
   Download,
+  Layers,
   RotateCcw,
   Wallet
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import type {
 import { formatDateTimeId, formatRupiah } from '@/lib/format';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
 import { useToastStore } from '@/store/useToastStore';
+import { StockBatchesModal } from './StockBatchesModal';
 import { StockMovementModal, type MovementModalMode } from './StockMovementModal';
 
 interface StockMovementTabProps {
@@ -62,8 +64,9 @@ export function StockMovementTab({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
-  // Modal mutasi stok
+  // Modal mutasi stok & rincian batch FIFO
   const [modalMode, setModalMode] = useState<MovementModalMode | null>(null);
+  const [showAllBatchesModal, setShowAllBatchesModal] = useState(false);
 
   const trackedProducts = products.filter((p) => p.track_stock === 1 && p.is_active === 1);
 
@@ -207,6 +210,15 @@ export function StockMovementTab({
               <ClipboardCheck className="h-4 w-4" />
               <span>Opname Stok</span>
             </button>
+            <button
+              type="button"
+              disabled={trackedProducts.length === 0}
+              onClick={() => setShowAllBatchesModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border-soft bg-card px-3.5 py-2 text-xs font-semibold text-brand-navy hover:bg-subtle disabled:opacity-50"
+            >
+              <Layers className="h-4 w-4 text-brand-orange" />
+              <span>Batch FIFO Aktif</span>
+            </button>
           </div>
 
           <button
@@ -337,6 +349,7 @@ export function StockMovementTab({
                 <th className="px-4 py-3 text-right">Sebelum</th>
                 <th className="px-4 py-3 text-right">Perubahan</th>
                 <th className="px-4 py-3 text-right">Sesudah</th>
+                <th className="px-4 py-3 text-right">Modal/Unit</th>
                 <th className="px-4 py-3">Supplier</th>
                 <th className="px-4 py-3">Petugas</th>
                 <th className="px-4 py-3">Catatan</th>
@@ -384,6 +397,9 @@ export function StockMovementTab({
                   <td className="whitespace-nowrap px-4 py-3 text-right text-xs font-bold text-brand-navy tabular-nums">
                     {log.stock_after}
                   </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right text-xs text-text-primary tabular-nums">
+                    {formatRupiah(log.unit_cost_snapshot)}
+                  </td>
                   <td className="whitespace-nowrap px-4 py-3 text-xs">
                     {log.supplier_name ? (
                       <span className="inline-block rounded-md bg-brand-orange/15 px-2 py-0.5 font-semibold text-brand-orange">
@@ -403,14 +419,14 @@ export function StockMovementTab({
               ))}
               {loading && logs.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-sm text-text-muted">
+                  <td colSpan={10} className="px-4 py-8 text-center text-sm text-text-muted">
                     Memuat riwayat kartu stok...
                   </td>
                 </tr>
               )}
               {!loading && logs.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-sm text-text-muted">
+                  <td colSpan={10} className="px-4 py-8 text-center text-sm text-text-muted">
                     Belum ada riwayat mutasi stok sesuai filter yang dipilih.
                   </td>
                 </tr>
@@ -419,6 +435,16 @@ export function StockMovementTab({
           </table>
         </div>
       </div>
+
+      <StockBatchesModal
+        isOpen={showAllBatchesModal}
+        product={
+          filterProductId !== 'ALL'
+            ? (trackedProducts.find((p) => p.id === Number(filterProductId)) ?? null)
+            : null
+        }
+        onClose={() => setShowAllBatchesModal(false)}
+      />
 
       <StockMovementModal
         isOpen={modalMode !== null}

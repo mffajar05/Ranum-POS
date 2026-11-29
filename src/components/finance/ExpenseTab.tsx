@@ -419,8 +419,16 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
                       {formatDateId(exp.expense_date)}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">
-                      <span className="rounded-full bg-subtle px-2.5 py-0.5 text-xs font-semibold text-brand-navy">
-                        {CATEGORY_LABEL_MAP[exp.category]}
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                          exp.category === 'STOCK_PURCHASE'
+                            ? 'bg-accent-teal/15 text-accent-teal'
+                            : 'bg-subtle text-brand-navy'
+                        }`}
+                      >
+                        {exp.category === 'STOCK_PURCHASE'
+                          ? 'Belanja Stok (Arus Kas)'
+                          : CATEGORY_LABEL_MAP[exp.category]}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-xs text-text-primary">

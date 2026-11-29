@@ -59,6 +59,8 @@ const posApi: PosIpcApi = {
   // Fase 2 — Keluar-Masuk Stok
   getStockSummary: () => ipcRenderer.invoke('pos:getStockSummary'),
   listStockLogs: (filter?: StockLogFilter) => ipcRenderer.invoke('pos:listStockLogs', filter),
+  listStockBatches: (productId?: number | null, includeExhausted?: boolean) =>
+    ipcRenderer.invoke('pos:listStockBatches', productId, includeExhausted),
   recordStockMovement: (input: StockMovementInput) =>
     ipcRenderer.invoke('pos:recordStockMovement', input),
   exportStockLogsCsv: (filter?: StockLogFilter) =>
