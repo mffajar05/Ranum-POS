@@ -13,6 +13,7 @@ import type { Voucher, VoucherDiscountType } from '@/types/pos';
 import { formatDateId, formatRupiah } from '@/lib/format';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { NumberInput } from '@/components/ui/NumberInput';
 import { useToastStore } from '@/store/useToastStore';
 
 function getTodayLocalIso(): string {
@@ -289,14 +290,14 @@ export function VoucherManagerTab() {
               <label className="mb-1 block text-xs font-semibold text-text-primary">
                 {discountType === 'PERCENT' ? 'Nilai Diskon (%) *' : 'Potongan (Rp) *'}
               </label>
-              <input
-                type="number"
+              <NumberInput
                 required
                 min={1}
                 max={discountType === 'PERCENT' ? 100 : undefined}
-                step={1}
-                value={discountValue}
-                onChange={(e) => setDiscountValue(e.target.value)}
+                emptyWhenZero
+                value={discountValue === '' ? 0 : Number.parseInt(discountValue, 10) || 0}
+                onValueChange={(v) => setDiscountValue(v > 0 ? String(v) : '')}
+                placeholder={discountType === 'PERCENT' ? '10' : 'Contoh: 5.000'}
                 className="input-ranum w-full px-3 py-2 text-sm font-semibold tabular-nums"
               />
             </div>
@@ -307,12 +308,11 @@ export function VoucherManagerTab() {
               <label className="mb-1 block text-xs font-semibold text-text-primary">
                 Minimal Belanja (Rp)
               </label>
-              <input
-                type="number"
+              <NumberInput
                 min={0}
-                step={1}
-                value={minPurchase}
-                onChange={(e) => setMinPurchase(e.target.value)}
+                emptyWhenZero
+                value={Number.parseInt(minPurchase || '0', 10) || 0}
+                onValueChange={(v) => setMinPurchase(String(v))}
                 placeholder="0"
                 className="input-ranum w-full px-3 py-2 text-sm tabular-nums"
               />
@@ -323,12 +323,18 @@ export function VoucherManagerTab() {
                 <label className="mb-1 block text-xs font-semibold text-text-primary">
                   Maks. Potongan (Rp)
                 </label>
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  value={maxDiscount}
-                  onChange={(e) => setMaxDiscount(e.target.value)}
+                <NumberInput
+                  allowNull
+                  min={1}
+                  value={
+                    maxDiscount.trim() === ''
+                      ? null
+                      : Number.parseInt(maxDiscount, 10) || null
+                  }
+                  onValueChange={() => {}}
+                  onNullableChange={(v) =>
+                    setMaxDiscount(v !== null && v > 0 ? String(v) : '')
+                  }
                   placeholder="Tanpa batas"
                   className="input-ranum w-full px-3 py-2 text-sm tabular-nums"
                 />
@@ -338,12 +344,18 @@ export function VoucherManagerTab() {
                 <label className="mb-1 block text-xs font-semibold text-text-primary">
                   Batas Kuota Pakai
                 </label>
-                <input
-                  type="number"
+                <NumberInput
+                  allowNull
                   min={1}
-                  step={1}
-                  value={usageLimit}
-                  onChange={(e) => setUsageLimit(e.target.value)}
+                  value={
+                    usageLimit.trim() === ''
+                      ? null
+                      : Number.parseInt(usageLimit, 10) || null
+                  }
+                  onValueChange={() => {}}
+                  onNullableChange={(v) =>
+                    setUsageLimit(v !== null && v > 0 ? String(v) : '')
+                  }
                   placeholder="Tanpa batas"
                   className="input-ranum w-full px-3 py-2 text-sm tabular-nums"
                 />
@@ -356,12 +368,14 @@ export function VoucherManagerTab() {
               <label className="mb-1 block text-xs font-semibold text-text-primary">
                 Batas Kuota Penggunaan (Opsional)
               </label>
-              <input
-                type="number"
+              <NumberInput
+                allowNull
                 min={1}
-                step={1}
-                value={usageLimit}
-                onChange={(e) => setUsageLimit(e.target.value)}
+                value={
+                  usageLimit.trim() === '' ? null : Number.parseInt(usageLimit, 10) || null
+                }
+                onValueChange={() => {}}
+                onNullableChange={(v) => setUsageLimit(v !== null && v > 0 ? String(v) : '')}
                 placeholder="Kosongkan jika tidak dibatasi"
                 className="input-ranum w-full px-3 py-2 text-sm tabular-nums"
               />

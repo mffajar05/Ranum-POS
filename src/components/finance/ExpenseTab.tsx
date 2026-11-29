@@ -1,20 +1,30 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { PlusCircle, RotateCcw, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Edit3, PlusCircle, RotateCcw, Trash2, X } from 'lucide-react';
 import type {
   ExpenseCategory,
   ExpenseItem,
-  ExpensePaymentMethod
+  ExpensePaymentMethod,
+  ExpenseUpdateInput
 } from '@/types/pos';
 import { formatDateId, formatRupiah } from '@/lib/format';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
 import { useToastStore } from '@/store/useToastStore';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { NumberInput } from '@/components/ui/NumberInput';
 
 interface ExpenseTabProps {
   onExpenseChanged?: () => Promise<void>;
 }
 
-const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
+const MANUAL_EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
+  { value: 'OPERATIONAL_PRINT', label: 'Operasional Print / Fotokopi' },
+  { value: 'UTILITIES', label: 'Listrik & Internet' },
+  { value: 'SALARY', label: 'Gaji Karyawan' },
+  { value: 'RENT_MAINTENANCE', label: 'Sewa & Perawatan' },
+  { value: 'OTHER', label: 'Lainnya' }
+];
+
+const ALL_EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
   { value: 'OPERATIONAL_PRINT', label: 'Operasional Print / Fotokopi' },
   { value: 'STOCK_PURCHASE', label: 'Belanja / Kulakan Stok' },
   { value: 'UTILITIES', label: 'Listrik & Internet' },
@@ -24,7 +34,7 @@ const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
 ];
 
 const CATEGORY_LABEL_MAP: Record<ExpenseCategory, string> = Object.fromEntries(
-  EXPENSE_CATEGORIES.map((c) => [c.value, c.label])
+  ALL_EXPENSE_CATEGORIES.map((c) => [c.value, c.label])
 ) as Record<ExpenseCategory, string>;
 
 function getTodayIso(): string {
@@ -36,17 +46,20 @@ function getTodayIso(): string {
 
 export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
   const showToast = useToastStore((s) => s.showToast);
+  const formCardRef = useRef<HTMLDivElement>(null);
 
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // Form tambah pengeluaran
+  // Form tambah / edit pengeluaran
+  const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
   const [expenseDate, setExpenseDate] = useState(getTodayIso());
   const [category, setCategory] = useState<ExpenseCategory>('OPERATIONAL_PRINT');
   const [paymentMethod, setPaymentMethod] = useState<ExpensePaymentMethod>('CASH');
   const [amount, setAmount] = useState<number>(0);
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [pendingUpdate, setPendingUpdate] = useState<ExpenseUpdateInput | null>(null);
 
   // Filter daftar
   const [filterStart, setFilterStart] = useState('');
@@ -77,8 +90,39 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
     void loadExpenses();
   }, [loadExpenses]);
 
+  const resetForm = () => {
+    setEditingExpense(null);
+    setExpenseDate(getTodayIso());
+    setCategory('OPERATIONAL_PRINT');
+    setPaymentMethod('CASH');
+    setAmount(0);
+    setDescription('');
+  };
+
+  const startEdit = (exp: ExpenseItem) => {
+    setEditingExpense(exp);
+    setExpenseDate(exp.expense_date);
+    setCategory(exp.category);
+    setPaymentMethod(exp.payment_method);
+    setAmount(exp.amount);
+    setDescription(exp.description);
+    formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (editingExpense) {
+      setPendingUpdate({
+        id: editingExpense.id,
+        expenseDate,
+        category,
+        paymentMethod,
+        amount,
+        description: description.trim()
+      });
+      return;
+    }
+
     setSubmitting(true);
     try {
       await getPosApi()
@@ -102,11 +146,30 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
     }
   };
 
+  const handleConfirmUpdate = async () => {
+    if (!pendingUpdate) return;
+    setSubmitting(true);
+    try {
+      unwrapResult(await getPosApi().updateExpense(pendingUpdate));
+      showToast('Catatan pengeluaran berhasil diperbarui.', 'success');
+      setPendingUpdate(null);
+      resetForm();
+      await Promise.all([loadExpenses(), onExpenseChanged?.()]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memperbarui pengeluaran.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
       unwrapResult(await getPosApi().deleteExpense(deleteTarget.id));
+      if (editingExpense?.id === deleteTarget.id) {
+        resetForm();
+      }
       setDeleteTarget(null);
       showToast('Catatan pengeluaran berhasil dihapus.', 'info');
       await Promise.all([loadExpenses(), onExpenseChanged?.()]);
@@ -118,16 +181,33 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
   };
 
   const hasFilter = Boolean(filterStart || filterEnd || filterCategory !== 'ALL');
-
   const totalFiltered = expenses.reduce((sum, e) => sum + e.amount, 0);
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-      {/* Form Catat Pengeluaran */}
-      <div className="card-ranum h-fit p-5 lg:col-span-4">
-        <div className="mb-4 flex items-center gap-2">
-          <PlusCircle className="h-5 w-5 text-brand-orange" />
-          <h3 className="text-base font-bold text-brand-navy">Catat Pengeluaran Toko</h3>
+      {/* Form Catat / Edit Pengeluaran */}
+      <div ref={formCardRef} className="card-ranum h-fit p-5 lg:col-span-4">
+        <div className="mb-4 flex items-center justify-between gap-2 border-b border-border-soft pb-3">
+          <div className="flex items-center gap-2">
+            {editingExpense ? (
+              <Edit3 className="h-5 w-5 text-brand-orange" />
+            ) : (
+              <PlusCircle className="h-5 w-5 text-brand-orange" />
+            )}
+            <h3 className="text-base font-bold text-brand-navy">
+              {editingExpense ? 'Edit Pengeluaran Toko' : 'Catat Pengeluaran Toko'}
+            </h3>
+          </div>
+          {editingExpense && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-text-muted hover:bg-subtle hover:text-text-primary"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Batal</span>
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
@@ -146,17 +226,29 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
             <label className="mb-1 block text-xs font-semibold text-text-primary">
               Kategori Pengeluaran *
             </label>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
-              className="input-ranum w-full px-3 py-2 text-sm"
-            >
-              {EXPENSE_CATEGORIES.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
+            {editingExpense?.category === 'STOCK_PURCHASE' ? (
+              <div className="rounded-lg border border-border-soft bg-subtle px-3 py-2 text-sm font-semibold text-brand-navy">
+                Belanja / Kulakan Stok (dari Restok)
+              </div>
+            ) : (
+              <>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
+                  className="input-ranum w-full px-3 py-2 text-sm"
+                >
+                  {MANUAL_EXPENSE_CATEGORIES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-text-muted">
+                  Belanja / kulakan stok dicatat otomatis melalui menu{' '}
+                  <strong>Produk &amp; Stok → Restok Masuk</strong>.
+                </p>
+              </>
+            )}
           </div>
 
           <div>
@@ -185,14 +277,13 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
             <label className="mb-1 block text-xs font-semibold text-text-primary">
               Nominal (Rp) *
             </label>
-            <input
-              type="number"
+            <NumberInput
               required
               min={1}
-              step={1}
-              value={amount || ''}
-              onChange={(e) => setAmount(Math.max(0, parseInt(e.target.value || '0', 10)))}
-              placeholder="Contoh: 75000"
+              emptyWhenZero
+              value={amount}
+              onValueChange={setAmount}
+              placeholder="Contoh: 75.000"
               className="input-ranum w-full px-3 py-2 text-sm font-bold text-brand-navy tabular-nums"
             />
           </div>
@@ -217,7 +308,11 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
             disabled={submitting || amount <= 0 || description.trim().length < 3}
             className="btn-primary w-full py-2.5 text-sm"
           >
-            {submitting ? 'Menyimpan...' : 'Simpan Pengeluaran'}
+            {submitting
+              ? 'Menyimpan...'
+              : editingExpense
+                ? 'Simpan Perubahan'
+                : 'Simpan Pengeluaran'}
           </button>
         </form>
       </div>
@@ -236,7 +331,7 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
                 className="input-ranum px-3 py-2 text-xs"
               >
                 <option value="ALL">Semua Kategori</option>
-                {EXPENSE_CATEGORIES.map((c) => (
+                {ALL_EXPENSE_CATEGORIES.map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
                   </option>
@@ -314,7 +409,12 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
               </thead>
               <tbody className="divide-y divide-border-soft">
                 {expenses.map((exp) => (
-                  <tr key={exp.id} className="hover:bg-subtle/40">
+                  <tr
+                    key={exp.id}
+                    className={`hover:bg-subtle/40 ${
+                      editingExpense?.id === exp.id ? 'bg-brand-orange/5' : ''
+                    }`}
+                  >
                     <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted tabular-nums">
                       {formatDateId(exp.expense_date)}
                     </td>
@@ -334,14 +434,24 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
                       {formatRupiah(exp.amount)}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(exp)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-danger/30 bg-card px-2.5 py-1.5 text-xs font-semibold text-danger transition-colors hover:bg-danger/10"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Hapus</span>
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => startEdit(exp)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border-soft bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-navy transition-colors hover:bg-subtle"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(exp)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-danger/30 bg-card px-2.5 py-1.5 text-xs font-semibold text-danger transition-colors hover:bg-danger/10"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -365,6 +475,35 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
         </div>
       </div>
 
+      {/* Konfirmasi Edit Pengeluaran */}
+      <ConfirmDialog
+        isOpen={Boolean(pendingUpdate)}
+        title="Simpan Perubahan Pengeluaran?"
+        description="Perubahan nominal atau keterangan ini akan langsung memperbarui Laporan Keuangan dan tercatat di Log Aktivitas."
+        details={
+          editingExpense && pendingUpdate
+            ? [
+                { label: 'Tanggal', value: formatDateId(pendingUpdate.expenseDate) },
+                { label: 'Kategori', value: CATEGORY_LABEL_MAP[pendingUpdate.category] },
+                {
+                  label: 'Nominal',
+                  value:
+                    editingExpense.amount === pendingUpdate.amount
+                      ? formatRupiah(pendingUpdate.amount)
+                      : `${formatRupiah(editingExpense.amount)} → ${formatRupiah(pendingUpdate.amount)}`
+                },
+                { label: 'Keterangan', value: pendingUpdate.description }
+              ]
+            : undefined
+        }
+        tone="warning"
+        confirmLabel="Ya, Simpan Perubahan"
+        loading={submitting}
+        onCancel={() => setPendingUpdate(null)}
+        onConfirm={() => void handleConfirmUpdate()}
+      />
+
+      {/* Konfirmasi Hapus Pengeluaran */}
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
         title="Hapus Catatan Pengeluaran?"

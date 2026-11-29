@@ -22,6 +22,7 @@ import type {
 import { formatDateTimeId, formatRupiah } from '@/lib/format';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { NumberInput } from '@/components/ui/NumberInput';
 import { useToastStore } from '@/store/useToastStore';
 
 interface SupplierTabProps {
@@ -416,14 +417,15 @@ export function SupplierTab({ products }: SupplierTabProps) {
                     <label className="mb-1 block text-xs font-semibold text-text-primary">
                       Harga Beli per Satuan (Rp) *
                     </label>
-                    <input
-                      type="number"
+                    <NumberInput
                       required
                       min={1}
-                      step={1}
-                      value={priceBuyValue}
-                      onChange={(e) => setPriceBuyValue(e.target.value)}
-                      placeholder="Contoh: 950"
+                      emptyWhenZero
+                      value={
+                        priceBuyValue === '' ? 0 : Number.parseInt(priceBuyValue, 10) || 0
+                      }
+                      onValueChange={(v) => setPriceBuyValue(v > 0 ? String(v) : '')}
+                      placeholder="Contoh: 1.000"
                       className="input-ranum w-full px-3 py-2 text-sm font-semibold tabular-nums"
                     />
                   </div>

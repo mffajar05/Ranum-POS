@@ -25,6 +25,7 @@ const ACTION_META_MAP: Record<string, AuditActionMeta> = {
   STOCK_DAMAGED_LOST: { label: 'Rusak / Hilang', tone: 'danger' },
   STOCK_ADJUSTMENT: { label: 'Opname Stok', tone: 'navy' },
   EXPENSE_CREATE: { label: 'Catat Pengeluaran', tone: 'orange' },
+  EXPENSE_UPDATE: { label: 'Ubah Pengeluaran', tone: 'orange' },
   EXPENSE_DELETE: { label: 'Hapus Pengeluaran', tone: 'danger' },
   SETTINGS_UPDATE: { label: 'Ubah Pengaturan', tone: 'navy' },
   VOUCHER_CREATE: { label: 'Buat Voucher', tone: 'teal' },

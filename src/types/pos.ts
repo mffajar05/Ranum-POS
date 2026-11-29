@@ -42,6 +42,7 @@ export type AuditActionType =
   | 'STOCK_DAMAGED_LOST'
   | 'STOCK_ADJUSTMENT'
   | 'EXPENSE_CREATE'
+  | 'EXPENSE_UPDATE'
   | 'EXPENSE_DELETE'
   | 'USER_CREATE'
   | 'USER_UPDATE'
@@ -424,6 +425,10 @@ export interface ExpenseCreateInput {
   description: string;
 }
 
+export interface ExpenseUpdateInput extends ExpenseCreateInput {
+  id: number;
+}
+
 export interface ExpenseFilter {
   startDate?: string;
   endDate?: string;
@@ -663,6 +668,7 @@ export interface PosIpcApi {
   ) => Promise<ApiResult<{ filePath: string } | null>>;
   listExpenses: (filter?: ExpenseFilter) => Promise<ApiResult<ExpenseItem[]>>;
   createExpense: (input: ExpenseCreateInput) => Promise<ApiResult<ExpenseItem>>;
+  updateExpense: (input: ExpenseUpdateInput) => Promise<ApiResult<ExpenseItem>>;
   deleteExpense: (expenseId: number) => Promise<ApiResult<null>>;
 
   // Fase 4 — Pengaturan Lengkap, Reset Password & Backup/Restore (OWNER)

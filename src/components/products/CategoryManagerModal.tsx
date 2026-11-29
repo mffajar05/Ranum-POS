@@ -11,6 +11,7 @@ import { formatRupiah } from '@/lib/format';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
 import { useToastStore } from '@/store/useToastStore';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { NumberInput } from '@/components/ui/NumberInput';
 
 interface CategoryManagerModalProps {
   isOpen: boolean;
@@ -268,17 +269,13 @@ export function CategoryManagerModal({
                       ? 'Nominal (Rp)'
                       : 'Nilai'}
                 </label>
-                <input
-                  type="number"
+                <NumberInput
                   min={0}
-                  step={1}
                   disabled={defaultMarginType === 'MANUAL'}
-                  value={defaultMarginValue === 0 ? '' : defaultMarginValue}
+                  emptyWhenZero
+                  value={defaultMarginValue}
+                  onValueChange={setDefaultMarginValue}
                   placeholder="0"
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) =>
-                    setDefaultMarginValue(Math.max(0, parseInt(e.target.value || '0', 10)))
-                  }
                   className="input-ranum w-full bg-card px-2.5 py-2 text-right text-xs font-semibold tabular-nums disabled:opacity-45"
                 />
               </div>
@@ -288,14 +285,12 @@ export function CategoryManagerModal({
               <label className="mb-1 block text-xs font-semibold text-text-primary">
                 Urutan Tampil di Kasir
               </label>
-              <input
-                type="number"
+              <NumberInput
                 min={0}
-                step={1}
-                value={sortOrder === 0 ? '' : sortOrder}
+                emptyWhenZero
+                value={sortOrder}
+                onValueChange={setSortOrder}
                 placeholder="1"
-                onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => setSortOrder(Math.max(0, parseInt(e.target.value || '0', 10)))}
                 className="input-ranum w-full bg-card px-3 py-2 text-sm tabular-nums"
               />
             </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { formatRupiah } from '@/lib/format';
+import { NumberInput } from '@/components/ui/NumberInput';
 
 interface CustomItemModalProps {
   isOpen: boolean;
@@ -15,15 +16,15 @@ interface CustomItemModalProps {
 
 export function CustomItemModal({ isOpen, onClose, onConfirm }: CustomItemModalProps) {
   const [itemName, setItemName] = useState('');
-  const [qtyInput, setQtyInput] = useState<string>('1');
-  const [priceInput, setPriceInput] = useState<string>('');
+  const [qty, setQty] = useState<number>(1);
+  const [unitPrice, setUnitPrice] = useState<number>(0);
   const [itemNote, setItemNote] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
     setItemName('');
-    setQtyInput('1');
-    setPriceInput('');
+    setQty(1);
+    setUnitPrice(0);
     setItemNote('');
   }, [isOpen]);
 
@@ -38,10 +39,6 @@ export function CustomItemModal({ isOpen, onClose, onConfirm }: CustomItemModalP
 
   if (!isOpen) return null;
 
-  const parsedQty = Number.parseInt(qtyInput, 10);
-  const parsedPrice = Number.parseInt(priceInput, 10);
-  const qty = Number.isFinite(parsedQty) && parsedQty >= 1 ? parsedQty : 1;
-  const unitPrice = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
   const subtotal = qty * unitPrice;
 
   const handleSubmit = (e: FormEvent) => {
@@ -97,18 +94,12 @@ export function CustomItemModal({ isOpen, onClose, onConfirm }: CustomItemModalP
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-text-primary">Jumlah *</label>
-              <input
-                type="number"
+              <NumberInput
                 required
                 min={1}
-                step={1}
-                value={qtyInput}
+                value={qty}
+                onValueChange={setQty}
                 placeholder="1"
-                onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => setQtyInput(e.target.value)}
-                onBlur={() => {
-                  if (!Number.isFinite(parsedQty) || parsedQty < 1) setQtyInput('1');
-                }}
                 className="input-ranum w-full px-3 py-2 text-sm font-semibold tabular-nums"
               />
             </div>
@@ -116,15 +107,13 @@ export function CustomItemModal({ isOpen, onClose, onConfirm }: CustomItemModalP
               <label className="mb-1 block text-xs font-semibold text-text-primary">
                 Harga Satuan (Rp) *
               </label>
-              <input
-                type="number"
+              <NumberInput
                 required
                 min={1}
-                step={1}
-                value={priceInput}
-                onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => setPriceInput(e.target.value)}
-                placeholder="5000"
+                emptyWhenZero
+                value={unitPrice}
+                onValueChange={setUnitPrice}
+                placeholder="Contoh: 5.000"
                 className="input-ranum w-full px-3 py-2 text-sm font-bold text-brand-navy tabular-nums"
               />
             </div>

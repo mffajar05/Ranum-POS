@@ -8,6 +8,7 @@ import type {
   CreateUserInput,
   ExpenseCreateInput,
   ExpenseFilter,
+  ExpenseUpdateInput,
   FinanceFilter,
   LoginInput,
   PosIpcApi,
@@ -87,6 +88,7 @@ const posApi: PosIpcApi = {
     ipcRenderer.invoke('pos:exportFinanceReportCsv', filter),
   listExpenses: (filter?: ExpenseFilter) => ipcRenderer.invoke('pos:listExpenses', filter),
   createExpense: (input: ExpenseCreateInput) => ipcRenderer.invoke('pos:createExpense', input),
+  updateExpense: (input: ExpenseUpdateInput) => ipcRenderer.invoke('pos:updateExpense', input),
   deleteExpense: (expenseId: number) => ipcRenderer.invoke('pos:deleteExpense', expenseId),
 
   // Fase 4 — Pengaturan Lengkap, Reset Password & Backup/Restore

@@ -12,6 +12,7 @@ import type {
 import { calculateMarginStats, calculateSellPrice } from '@/lib/calculations';
 import { formatRupiah } from '@/lib/format';
 import { ConfirmDialog, type ConfirmDetailRow } from '@/components/ui/ConfirmDialog';
+import { NumberInput } from '@/components/ui/NumberInput';
 
 interface ProductFormModalProps {
   isOpen: boolean;
@@ -376,14 +377,12 @@ export function ProductFormModal({
                 <label className="mb-1 block text-xs font-semibold text-text-primary">
                   Harga Modal (Rp)
                 </label>
-                <input
-                  type="number"
+                <NumberInput
                   min={0}
-                  step={1}
-                  value={costPrice === 0 ? '' : costPrice}
+                  emptyWhenZero
+                  value={costPrice}
+                  onValueChange={setCostPrice}
                   placeholder="0"
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) => setCostPrice(Math.max(0, parseInt(e.target.value || '0', 10)))}
                   className="input-ranum w-full bg-card px-3 py-2 text-sm tabular-nums"
                 />
               </div>
@@ -393,16 +392,12 @@ export function ProductFormModal({
                   <label className="mb-1 block text-xs font-semibold text-text-primary">
                     {marginType === 'PERCENT' ? 'Target Margin (%)' : 'Untung Nominal (Rp)'}
                   </label>
-                  <input
-                    type="number"
+                  <NumberInput
                     min={0}
-                    step={1}
-                    value={marginValue === 0 ? '' : marginValue}
+                    emptyWhenZero
+                    value={marginValue}
+                    onValueChange={setMarginValue}
                     placeholder="0"
-                    onFocus={(e) => e.currentTarget.select()}
-                    onChange={(e) =>
-                      setMarginValue(Math.max(0, parseInt(e.target.value || '0', 10)))
-                    }
                     className="input-ranum w-full bg-card px-3 py-2 text-sm tabular-nums"
                   />
                 </div>
@@ -417,16 +412,12 @@ export function ProductFormModal({
                   Harga Jual (Rp)
                 </label>
                 {marginType === 'MANUAL' ? (
-                  <input
-                    type="number"
+                  <NumberInput
                     min={0}
-                    step={1}
-                    value={manualSellPrice === 0 ? '' : manualSellPrice}
+                    emptyWhenZero
+                    value={manualSellPrice}
+                    onValueChange={setManualSellPrice}
                     placeholder="0"
-                    onFocus={(e) => e.currentTarget.select()}
-                    onChange={(e) =>
-                      setManualSellPrice(Math.max(0, parseInt(e.target.value || '0', 10)))
-                    }
                     className="input-ranum w-full bg-card px-3 py-2 text-sm font-bold text-brand-navy tabular-nums"
                   />
                 ) : (
@@ -483,16 +474,12 @@ export function ProductFormModal({
                       <label className="mb-1 block text-xs font-semibold text-text-primary">
                         Stok Awal ({unit})
                       </label>
-                      <input
-                        type="number"
+                      <NumberInput
                         min={0}
-                        step={1}
-                        value={stock === 0 ? '' : stock}
+                        emptyWhenZero
+                        value={stock}
+                        onValueChange={setStock}
                         placeholder="0"
-                        onFocus={(e) => e.currentTarget.select()}
-                        onChange={(e) =>
-                          setStock(Math.max(0, parseInt(e.target.value || '0', 10)))
-                        }
                         className="input-ranum w-full px-3 py-2 text-sm tabular-nums"
                       />
                     </div>
@@ -501,16 +488,12 @@ export function ProductFormModal({
                     <label className="mb-1 block text-xs font-semibold text-text-primary">
                       Batas Stok Menipis ({unit})
                     </label>
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
-                      step={1}
-                      value={minStock === 0 ? '' : minStock}
+                      emptyWhenZero
+                      value={minStock}
+                      onValueChange={setMinStock}
                       placeholder="0"
-                      onFocus={(e) => e.currentTarget.select()}
-                      onChange={(e) =>
-                        setMinStock(Math.max(0, parseInt(e.target.value || '0', 10)))
-                      }
                       className="input-ranum w-full px-3 py-2 text-sm tabular-nums"
                     />
                   </div>

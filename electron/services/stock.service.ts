@@ -213,7 +213,10 @@ export function recordStockMovement(
 
     let resolvedSupplierId: number | null = null;
     let resolvedSupplierName: string | null = null;
-    if (input.reason === 'RESTOCK' && input.supplierId) {
+    if (input.reason === 'RESTOCK') {
+      if (!input.supplierId) {
+        throw new Error('Asal supplier wajib dipilih saat mencatat stok masuk (Restok).');
+      }
       const sup = db
         .prepare(`SELECT id, name, is_active FROM suppliers WHERE id = ?`)
         .get(input.supplierId) as { id: number; name: string; is_active: number } | undefined;

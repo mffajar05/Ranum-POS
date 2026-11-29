@@ -21,6 +21,7 @@ import { getPosApi, unwrapResult } from '@/lib/ipc';
 import { useCartStore } from '@/store/useCartStore';
 import { useToastStore } from '@/store/useToastStore';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { NumberInput } from '@/components/ui/NumberInput';
 
 interface CartPanelProps {
   userRole: UserRole;
@@ -52,7 +53,6 @@ export function CartPanel({
 
   const [expandedNoteKey, setExpandedNoteKey] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
-  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const [voucherCodeInput, setVoucherCodeInput] = useState('');
   const [applyingVoucher, setApplyingVoucher] = useState(false);
 
@@ -195,19 +195,12 @@ export function CartPanel({
                         {canEditPrice ? (
                           <div className="flex items-center gap-1">
                             <span className="text-[11px] text-text-muted">Rp</span>
-                            <input
-                              type="number"
+                            <NumberInput
                               min={0}
-                              step={1}
-                              value={item.unitPrice === 0 ? '' : item.unitPrice}
+                              emptyWhenZero
+                              value={item.unitPrice}
+                              onValueChange={(v) => updateUnitPrice(item.key, v)}
                               placeholder="0"
-                              onFocus={(e) => e.currentTarget.select()}
-                              onChange={(e) =>
-                                updateUnitPrice(
-                                  item.key,
-                                  Math.max(0, parseInt(e.target.value || '0', 10))
-                                )
-                              }
                               aria-label={`Harga satuan ${item.itemName}`}
                               className="w-24 rounded border border-border-soft bg-subtle px-1.5 py-0.5 text-xs font-semibold text-brand-navy tabular-nums focus:border-brand-navy focus:bg-card focus:outline-none"
                             />
@@ -258,29 +251,12 @@ export function CartPanel({
                     >
                       <Minus className="h-3.5 w-3.5" />
                     </button>
-                    <input
-                      type="number"
+                    <NumberInput
                       min={1}
-                      step={1}
-                      value={qtyDrafts[item.key] ?? item.qty}
-                      onFocus={(e) => e.currentTarget.select()}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setQtyDrafts((prev) => ({ ...prev, [item.key]: raw }));
-                        const parsed = Number.parseInt(raw, 10);
-                        if (Number.isFinite(parsed) && parsed >= 1) {
-                          updateQty(item.key, parsed);
-                        }
-                      }}
-                      onBlur={() => {
-                        setQtyDrafts((prev) => {
-                          const next = { ...prev };
-                          delete next[item.key];
-                          return next;
-                        });
-                      }}
+                      value={item.qty}
+                      onValueChange={(v) => updateQty(item.key, Math.max(1, v))}
                       aria-label={`Jumlah ${item.itemName}`}
-                      className="h-7 w-14 rounded-md border border-border-soft bg-card text-center text-xs font-bold text-text-primary tabular-nums focus:border-brand-navy focus:outline-none"
+                      className="h-7 w-16 rounded-md border border-border-soft bg-card text-center text-xs font-bold text-text-primary tabular-nums focus:border-brand-navy focus:outline-none"
                     />
                     <button
                       type="button"
@@ -385,20 +361,14 @@ export function CartPanel({
               <label htmlFor="cart-discount" className="text-[11px] text-text-muted">
                 Potongan langsung
               </label>
-              <input
+              <NumberInput
                 id="cart-discount"
-                type="number"
                 min={0}
                 max={discountableSubtotal}
-                step={1}
-                value={discountAmount === 0 ? '' : discountAmount}
+                emptyWhenZero
+                value={discountAmount}
+                onValueChange={(v) => setDiscountAmount(Math.min(discountableSubtotal, v))}
                 placeholder="0"
-                onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => {
-                  const parsed = Number.parseInt(e.target.value, 10);
-                  const safe = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
-                  setDiscountAmount(Math.min(discountableSubtotal, safe));
-                }}
                 className="input-ranum w-32 bg-card px-2.5 py-1 text-right text-xs font-semibold tabular-nums"
               />
             </div>

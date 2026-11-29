@@ -1,13 +1,22 @@
 /**
+ * Memformat angka bulat menjadi string bertitik ribuan Indonesia ("12.500", "1.500.000") tanpa prefix "Rp".
+ */
+export function formatThousandId(value: number): string {
+  const safeInt = Math.trunc(Number.isFinite(value) ? value : 0);
+  const isNegative = safeInt < 0;
+  const absStr = Math.abs(safeInt).toString();
+  const formatted = absStr.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${isNegative ? '-' : ''}${formatted}`;
+}
+
+/**
  * Format bilangan bulat Rupiah (INTEGER) menjadi string "Rp12.500" / "-Rp5.000".
  * Tidak menggunakan floating-point agar presisi mata uang selalu terjaga.
  */
 export function formatRupiah(amount: number): string {
   const safeInt = Math.trunc(Number.isFinite(amount) ? amount : 0);
   const isNegative = safeInt < 0;
-  const absStr = Math.abs(safeInt).toString();
-  const formatted = absStr.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${isNegative ? '-' : ''}Rp${formatted}`;
+  return `${isNegative ? '-' : ''}Rp${formatThousandId(Math.abs(safeInt))}`;
 }
 
 export function formatDateTimeId(sqliteDatetime: string): string {

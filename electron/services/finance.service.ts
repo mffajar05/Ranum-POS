@@ -4,6 +4,7 @@ import type {
   ExpenseCreateInput,
   ExpenseFilter,
   ExpenseItem,
+  ExpenseUpdateInput,
   FinanceCategoryRow,
   FinanceFilter,
   FinanceReport,
@@ -266,6 +267,11 @@ export function createExpense(
   if (!VALID_EXPENSE_CATEGORIES.has(input.category)) {
     throw new Error('Kategori pengeluaran tidak valid.');
   }
+  if (input.category === 'STOCK_PURCHASE') {
+    throw new Error(
+      'Belanja / kulakan stok tidak dapat dicatat manual di sini. Silakan catat melalui menu Produk & Stok → Restok Masuk.'
+    );
+  }
   if (amount <= 0) {
     throw new Error('Nominal pengeluaran harus lebih dari Rp0.');
   }
@@ -303,6 +309,105 @@ export function createExpense(
 
     db.exec('COMMIT');
     return created;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function updateExpense(
+  db: DatabaseSync,
+  actor: UserPublic | null,
+  input: ExpenseUpdateInput
+): ExpenseItem {
+  const owner = requireOwner(actor);
+
+  const existing = db
+    .prepare(
+      `SELECT id, expense_date, category, payment_method, amount, description
+       FROM expenses WHERE id = ?`
+    )
+    .get(input.id) as
+    | {
+        id: number;
+        expense_date: string;
+        category: string;
+        payment_method: string;
+        amount: number;
+        description: string;
+      }
+    | undefined;
+
+  if (!existing) {
+    throw new Error('Catatan pengeluaran tidak ditemukan.');
+  }
+
+  const expenseDate = input.expenseDate.trim();
+  const amount = toIntRupiah(input.amount);
+  const description = input.description.trim();
+  const paymentMethod = input.paymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH';
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
+    throw new Error('Format tanggal pengeluaran tidak valid (YYYY-MM-DD).');
+  }
+  if (!VALID_EXPENSE_CATEGORIES.has(input.category)) {
+    throw new Error('Kategori pengeluaran tidak valid.');
+  }
+  if (input.category === 'STOCK_PURCHASE' && existing.category !== 'STOCK_PURCHASE') {
+    throw new Error(
+      'Kategori Belanja / Kulakan Stok hanya untuk catatan otomatis dari Restok Masuk.'
+    );
+  }
+  if (amount <= 0) {
+    throw new Error('Nominal pengeluaran harus lebih dari Rp0.');
+  }
+  if (description.length < 3) {
+    throw new Error('Keterangan pengeluaran minimal 3 karakter.');
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare(
+      `UPDATE expenses
+       SET expense_date = ?, category = ?, payment_method = ?, amount = ?, description = ?
+       WHERE id = ?`
+    ).run(expenseDate, input.category, paymentMethod, amount, description, input.id);
+
+    const updated = db
+      .prepare(
+        `SELECT id, expense_date, category, payment_method, amount, description, user_id, user_name, created_at
+         FROM expenses WHERE id = ?`
+      )
+      .get(input.id) as unknown as ExpenseItem;
+
+    logActivity(db, {
+      userId: owner.id,
+      userName: owner.full_name,
+      userRole: 'OWNER',
+      actionType: 'EXPENSE_UPDATE',
+      entityType: 'expense',
+      entityId: input.id,
+      summary: `Memperbarui pengeluaran "${description}" (${existing.amount.toLocaleString('id-ID')} → Rp${amount.toLocaleString('id-ID')})`,
+      metadata: {
+        before: {
+          expenseDate: existing.expense_date,
+          category: existing.category,
+          paymentMethod: existing.payment_method,
+          amount: existing.amount,
+          description: existing.description
+        },
+        after: {
+          expenseDate,
+          category: input.category,
+          paymentMethod,
+          amount,
+          description
+        }
+      }
+    });
+
+    db.exec('COMMIT');
+    return updated;
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;

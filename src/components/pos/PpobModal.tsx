@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Wifi, X } from 'lucide-react';
 import type { OwnerProduct, PublicProduct } from '@/types/pos';
 import { formatRupiah } from '@/lib/format';
+import { NumberInput } from '@/components/ui/NumberInput';
 
 interface PpobModalProps {
   product: PublicProduct | OwnerProduct | null;
@@ -17,14 +18,14 @@ interface PpobModalProps {
 }
 
 export function PpobModal({ product, onClose, onConfirm }: PpobModalProps) {
-  const [baseInput, setBaseInput] = useState<string>('');
-  const [adminInput, setAdminInput] = useState<string>('2500');
+  const [baseAmount, setBaseAmount] = useState<number>(0);
+  const [adminFee, setAdminFee] = useState<number>(2500);
   const [itemNote, setItemNote] = useState('');
 
   useEffect(() => {
     if (!product) return;
-    setBaseInput('');
-    setAdminInput(String(product.sell_price > 0 ? product.sell_price : 2500));
+    setBaseAmount(0);
+    setAdminFee(product.sell_price > 0 ? product.sell_price : 2500);
     setItemNote('');
   }, [product]);
 
@@ -39,10 +40,6 @@ export function PpobModal({ product, onClose, onConfirm }: PpobModalProps) {
 
   if (!product) return null;
 
-  const parsedBase = Number.parseInt(baseInput, 10);
-  const parsedAdmin = Number.parseInt(adminInput, 10);
-  const baseAmount = Number.isFinite(parsedBase) && parsedBase >= 0 ? parsedBase : 0;
-  const adminFee = Number.isFinite(parsedAdmin) && parsedAdmin >= 0 ? parsedAdmin : 0;
   const totalCustomerPay = baseAmount + adminFee;
 
   const handleSubmit = (e: FormEvent) => {
@@ -91,16 +88,14 @@ export function PpobModal({ product, onClose, onConfirm }: PpobModalProps) {
             <label className="mb-1 block text-xs font-semibold text-text-primary">
               Nominal Tagihan / Transfer (Rp) *
             </label>
-            <input
-              type="number"
-              required
+            <NumberInput
+              required={adminFee <= 0}
               autoFocus
               min={0}
-              step={1}
-              value={baseInput}
-              onFocus={(e) => e.currentTarget.select()}
-              onChange={(e) => setBaseInput(e.target.value)}
-              placeholder="Contoh: 150000"
+              emptyWhenZero
+              value={baseAmount}
+              onValueChange={setBaseAmount}
+              placeholder="Contoh: 150.000"
               className="input-ranum w-full px-3.5 py-2.5 text-base font-bold text-brand-navy tabular-nums"
             />
           </div>
@@ -109,15 +104,12 @@ export function PpobModal({ product, onClose, onConfirm }: PpobModalProps) {
             <label className="mb-1 block text-xs font-semibold text-text-primary">
               Biaya Admin / Jasa Toko (Rp) *
             </label>
-            <input
-              type="number"
+            <NumberInput
               required
               min={0}
-              step={1}
-              value={adminInput}
+              value={adminFee}
+              onValueChange={setAdminFee}
               placeholder="0"
-              onFocus={(e) => e.currentTarget.select()}
-              onChange={(e) => setAdminInput(e.target.value)}
               className="input-ranum w-full px-3.5 py-2 text-sm font-semibold tabular-nums"
             />
           </div>

@@ -11,6 +11,7 @@ import type {
   CreateUserInput,
   ExpenseCreateInput,
   ExpenseFilter,
+  ExpenseUpdateInput,
   FinanceFilter,
   LoginInput,
   ProductCreateInput,
@@ -55,7 +56,8 @@ import {
   createExpense,
   deleteExpense,
   getFinanceReport,
-  listExpenses
+  listExpenses,
+  updateExpense
 } from './services/finance.service';
 import {
   getTransactionDetail,
@@ -551,6 +553,15 @@ function registerIpcHandlers(): void {
     try {
       const { db } = ensureDb();
       return ok(createExpense(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:updateExpense', async (_event, input: ExpenseUpdateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(updateExpense(db, currentSessionUser, input));
     } catch (err) {
       return fail(err);
     }

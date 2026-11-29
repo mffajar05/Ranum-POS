@@ -14,6 +14,7 @@ import {
   listStockLogs,
   recordStockMovement
 } from '../electron/services/stock.service';
+import { createSupplier } from '../electron/services/supplier.service';
 import {
   checkoutTransaction,
   findProductBySku,
@@ -27,8 +28,17 @@ import {
   calculateSellPrice,
   ceilToStep
 } from '../src/lib/calculations';
+import { formatRupiah, formatThousandId } from '../src/lib/format';
 
 describe('Kalkulasi Margin, Pembulatan, Laba & Kembalian (Integer Rupiah)', () => {
+  it('memformat pemisah ribuan Indonesia (titik) pada angka dan Rupiah', () => {
+    expect(formatThousandId(0)).toBe('0');
+    expect(formatThousandId(950)).toBe('950');
+    expect(formatThousandId(12000)).toBe('12.000');
+    expect(formatThousandId(1500000)).toBe('1.500.000');
+    expect(formatRupiah(12000)).toBe('Rp12.000');
+  });
+
   it('membulatkan harga ke atas sesuai price_rounding_step (0, 100, 500)', () => {
     expect(ceilToStep(2345, 0)).toBe(2345);
     expect(ceilToStep(2345, 100)).toBe(2400);
@@ -186,11 +196,13 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
     });
     expect(updated.sell_price).toBe(4000);
 
-    // Restok +10 dengan update harga modal + catat pengeluaran otomatis
+    // Restok +10 dengan supplier wajib + update harga modal + catat pengeluaran otomatis
+    const supA = createSupplier(db, owner, { name: 'Supplier A' });
     const restockLog = recordStockMovement(db, owner, {
       productId: created.id,
       reason: 'RESTOCK',
       quantity: 10,
+      supplierId: supA.id,
       note: 'Kulakan Supplier A',
       newCostPrice: 3100,
       recordAsExpense: true,
@@ -198,6 +210,7 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
     });
     expect(restockLog.stock_before).toBe(20);
     expect(restockLog.stock_after).toBe(30);
+    expect(restockLog.supplier_id).toBe(supA.id);
 
     const expRow = db.prepare(`SELECT amount, category FROM expenses`).get() as {
       amount: number;
