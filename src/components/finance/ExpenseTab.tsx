@@ -5,7 +5,7 @@ import type {
   ExpenseItem,
   ExpensePaymentMethod
 } from '@/types/pos';
-import { formatRupiah } from '@/lib/format';
+import { formatDateId, formatRupiah } from '@/lib/format';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
 import { useToastStore } from '@/store/useToastStore';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -15,7 +15,7 @@ interface ExpenseTabProps {
 }
 
 const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
-  { value: 'OPERATIONAL_PRINT', label: 'Operasional Print / FC' },
+  { value: 'OPERATIONAL_PRINT', label: 'Operasional Print / Fotokopi' },
   { value: 'STOCK_PURCHASE', label: 'Belanja / Kulakan Stok' },
   { value: 'UTILITIES', label: 'Listrik & Internet' },
   { value: 'SALARY', label: 'Gaji Karyawan' },
@@ -189,7 +189,7 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
               type="number"
               required
               min={1}
-              step={100}
+              step={1}
               value={amount || ''}
               onChange={(e) => setAmount(Math.max(0, parseInt(e.target.value || '0', 10)))}
               placeholder="Contoh: 75000"
@@ -224,34 +224,57 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
 
       {/* Daftar Riwayat Pengeluaran */}
       <div className="space-y-4 lg:col-span-8">
-        <div className="card-ranum flex flex-wrap items-center justify-between gap-2.5 p-3.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={filterCategory}
-              onChange={(e) => setFilterCategory(e.target.value as ExpenseCategory | 'ALL')}
-              className="input-ranum px-3 py-2 text-xs"
-            >
-              <option value="ALL">Semua Kategori</option>
-              {EXPENSE_CATEGORIES.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-            <input
-              type="date"
-              value={filterStart}
-              onChange={(e) => setFilterStart(e.target.value)}
-              className="input-ranum px-2.5 py-2 text-xs"
-              aria-label="Dari tanggal"
-            />
-            <input
-              type="date"
-              value={filterEnd}
-              onChange={(e) => setFilterEnd(e.target.value)}
-              className="input-ranum px-2.5 py-2 text-xs"
-              aria-label="Sampai tanggal"
-            />
+        <div className="card-ranum flex flex-wrap items-end justify-between gap-2.5 p-3.5">
+          <div className="flex flex-wrap items-end gap-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-text-muted">
+                Kategori
+              </label>
+              <select
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value as ExpenseCategory | 'ALL')}
+                className="input-ranum px-3 py-2 text-xs"
+              >
+                <option value="ALL">Semua Kategori</option>
+                {EXPENSE_CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-text-muted">
+                Dari Tanggal
+              </label>
+              <input
+                type="date"
+                value={filterStart}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setFilterStart(v);
+                  if (v && filterEnd && v > filterEnd) setFilterEnd(v);
+                }}
+                className="input-ranum px-2.5 py-2 text-xs"
+                aria-label="Dari tanggal"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-text-muted">
+                Sampai Tanggal
+              </label>
+              <input
+                type="date"
+                value={filterEnd}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setFilterEnd(v);
+                  if (v && filterStart && v < filterStart) setFilterStart(v);
+                }}
+                className="input-ranum px-2.5 py-2 text-xs"
+                aria-label="Sampai tanggal"
+              />
+            </div>
             {hasFilter && (
               <button
                 type="button"
@@ -293,7 +316,7 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
                 {expenses.map((exp) => (
                   <tr key={exp.id} className="hover:bg-subtle/40">
                     <td className="whitespace-nowrap px-4 py-3 text-xs text-text-muted tabular-nums">
-                      {exp.expense_date}
+                      {formatDateId(exp.expense_date)}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">
                       <span className="rounded-full bg-subtle px-2.5 py-0.5 text-xs font-semibold text-brand-navy">
@@ -322,6 +345,13 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
                     </td>
                   </tr>
                 ))}
+                {loading && expenses.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-text-muted">
+                      Memuat catatan pengeluaran...
+                    </td>
+                  </tr>
+                )}
                 {!loading && expenses.length === 0 && (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-sm text-text-muted">
@@ -342,7 +372,7 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
         details={
           deleteTarget
             ? [
-                { label: 'Tanggal', value: deleteTarget.expense_date },
+                { label: 'Tanggal', value: formatDateId(deleteTarget.expense_date) },
                 { label: 'Kategori', value: CATEGORY_LABEL_MAP[deleteTarget.category] },
                 { label: 'Keterangan', value: deleteTarget.description },
                 { label: 'Nominal', value: formatRupiah(deleteTarget.amount) }

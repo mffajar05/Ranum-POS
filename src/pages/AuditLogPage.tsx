@@ -44,6 +44,14 @@ const ACTION_OPTIONS = [
   'USER_UPDATE',
   'USER_DEACTIVATE',
   'SETTINGS_UPDATE',
+  'VOUCHER_CREATE',
+  'VOUCHER_UPDATE',
+  'VOUCHER_DELETE',
+  'SUPPLIER_CREATE',
+  'SUPPLIER_UPDATE',
+  'SUPPLIER_DELETE',
+  'SUPPLIER_PRICE_UPSERT',
+  'SUPPLIER_PRICE_DELETE',
   'DB_BACKUP',
   'DB_RESTORE',
   'DB_RESET'
@@ -114,9 +122,9 @@ export function AuditLogPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-brand-navy">Log Aktivitas (Audit Trail)</h2>
+          <h2 className="text-xl font-bold text-brand-navy">Log Aktivitas</h2>
           <p className="text-sm text-text-muted">
-            Catatan aktivitas penting bersifat <strong>append-only</strong> (tidak dapat diubah atau dihapus).
+            Catatan riwayat aktivitas toko bersifat <strong>permanen</strong> (tidak dapat diubah atau dihapus).
           </p>
         </div>
 
@@ -142,45 +150,65 @@ export function AuditLogPage() {
       </div>
 
       {/* Bar Filter Audit */}
-      <div className="card-ranum flex flex-wrap items-center gap-2.5 p-3.5">
-        <input
-          type="date"
-          value={startDate}
-          onChange={(e) => setStartDate(e.target.value)}
-          className="input-ranum min-w-[145px] flex-1 px-3 py-2 text-xs"
-          aria-label="Tanggal mulai"
-        />
-        <input
-          type="date"
-          value={endDate}
-          onChange={(e) => setEndDate(e.target.value)}
-          className="input-ranum min-w-[145px] flex-1 px-3 py-2 text-xs"
-          aria-label="Tanggal akhir"
-        />
-        <select
-          value={userId}
-          onChange={(e) => setUserId(e.target.value)}
-          className="input-ranum min-w-[160px] flex-1 px-3 py-2 text-xs"
-        >
-          <option value="ALL">Semua Pengguna</option>
-          {users.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.full_name} ({u.role === 'OWNER' ? 'Pemilik' : 'Kasir'})
-            </option>
-          ))}
-        </select>
-        <select
-          value={actionType}
-          onChange={(e) => setActionType(e.target.value)}
-          className="input-ranum min-w-[180px] flex-1 px-3 py-2 text-xs"
-        >
-          <option value="ALL">Semua Jenis Aktivitas</option>
-          {ACTION_OPTIONS.map((act) => (
-            <option key={act} value={act}>
-              {getAuditActionMeta(act).label}
-            </option>
-          ))}
-        </select>
+      <div className="card-ranum flex flex-wrap items-end gap-2.5 p-3.5">
+        <div className="min-w-[145px] flex-1">
+          <label className="mb-1 block text-[11px] font-semibold text-text-muted">Dari Tanggal</label>
+          <input
+            type="date"
+            value={startDate}
+            onChange={(e) => {
+              const v = e.target.value;
+              setStartDate(v);
+              if (v && endDate && v > endDate) setEndDate(v);
+            }}
+            className="input-ranum w-full px-3 py-2 text-xs"
+            aria-label="Tanggal mulai"
+          />
+        </div>
+        <div className="min-w-[145px] flex-1">
+          <label className="mb-1 block text-[11px] font-semibold text-text-muted">Sampai Tanggal</label>
+          <input
+            type="date"
+            value={endDate}
+            onChange={(e) => {
+              const v = e.target.value;
+              setEndDate(v);
+              if (v && startDate && v < startDate) setStartDate(v);
+            }}
+            className="input-ranum w-full px-3 py-2 text-xs"
+            aria-label="Tanggal akhir"
+          />
+        </div>
+        <div className="min-w-[160px] flex-1">
+          <label className="mb-1 block text-[11px] font-semibold text-text-muted">Pengguna</label>
+          <select
+            value={userId}
+            onChange={(e) => setUserId(e.target.value)}
+            className="input-ranum w-full px-3 py-2 text-xs"
+          >
+            <option value="ALL">Semua Pengguna</option>
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.full_name} ({u.role === 'OWNER' ? 'Pemilik' : 'Kasir'})
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="min-w-[180px] flex-1">
+          <label className="mb-1 block text-[11px] font-semibold text-text-muted">Jenis Aktivitas</label>
+          <select
+            value={actionType}
+            onChange={(e) => setActionType(e.target.value)}
+            className="input-ranum w-full px-3 py-2 text-xs"
+          >
+            <option value="ALL">Semua Jenis Aktivitas</option>
+            {ACTION_OPTIONS.map((act) => (
+              <option key={act} value={act}>
+                {getAuditActionMeta(act).label}
+              </option>
+            ))}
+          </select>
+        </div>
         {(startDate || endDate || userId !== 'ALL' || actionType !== 'ALL') && (
           <button
             type="button"
@@ -234,12 +262,19 @@ export function AuditLogPage() {
                   </tr>
                 );
               })}
-              {logs.length === 0 && (
+              {loading && logs.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="px-4 py-8 text-center text-sm text-text-muted">
+                    Memuat catatan aktivitas...
+                  </td>
+                </tr>
+              )}
+              {!loading && logs.length === 0 && (
                 <tr>
                   <td colSpan={4} className="px-4 py-8 text-center text-sm text-text-muted">
                     <div className="inline-flex items-center gap-2">
                       <ShieldAlert className="h-4 w-4" />
-                      <span>Belum ada entri log aktivitas sesuai filter.</span>
+                      <span>Belum ada catatan aktivitas sesuai filter.</span>
                     </div>
                   </td>
                 </tr>

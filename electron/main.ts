@@ -20,19 +20,26 @@ import type {
   StockLogFilter,
   StockMovementInput,
   StoreSettingsUpdateInput,
+  SupplierCreateInput,
+  SupplierPriceUpsertInput,
+  SupplierUpdateInput,
   SystemPrinterInfo,
   TransactionFilter,
-  UserPublic
+  UserPublic,
+  VoucherCreateInput,
+  VoucherUpdateInput
 } from '../src/types/pos';
 import { initDatabase, resolveDefaultDbPath, type DatabaseContext } from './db/connection';
 import { buildActivityLogsCsv, listActivityLogs, logActivity } from './services/audit.service';
 import {
+  clearRememberedSession,
   createUser,
   getBootstrapInfo,
   listUsers,
   loginUser,
   logoutUser,
   resetUserPassword,
+  restoreRememberedSession,
   setupFirstOwner,
   toggleUserActive
 } from './services/auth.service';
@@ -66,10 +73,28 @@ import {
   recordStockMovement
 } from './services/stock.service';
 import {
+  createSupplier,
+  deleteSupplier,
+  deleteSupplierPrice,
+  getProductSupplierComparison,
+  listSuppliers,
+  toggleSupplierActive,
+  updateSupplier,
+  upsertSupplierPrice
+} from './services/supplier.service';
+import {
   checkoutTransaction,
   findProductBySku,
   setBarcodeScannerEnabled
 } from './services/transaction.service';
+import {
+  createVoucher,
+  deleteVoucher,
+  listVouchers,
+  toggleVoucherActive,
+  updateVoucher,
+  validateVoucherCode
+} from './services/voucher.service';
 
 let dbCtx: DatabaseContext | null = null;
 let currentSessionUser: UserPublic | null = null;
@@ -87,6 +112,7 @@ function ensureDb(): DatabaseContext {
   if (!dbCtx) {
     const dbPath = resolveDefaultDbPath(app.getPath('appData'));
     dbCtx = initDatabase(dbPath);
+    currentSessionUser = restoreRememberedSession(dbCtx.db);
   }
   return dbCtx;
 }
@@ -182,7 +208,12 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('pos:getCurrentUser', async () => {
-    return ok(currentSessionUser);
+    try {
+      ensureDb();
+      return ok(currentSessionUser);
+    } catch (err) {
+      return fail(err);
+    }
   });
 
   ipcMain.handle('pos:logUnauthorizedAccess', async (_event, attemptedRoute: string) => {
@@ -584,15 +615,15 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('pos:backupDatabase', async () => {
     try {
-      const { db } = ensureDb();
+      const { db, dbPath } = ensureDb();
       requireOwner(currentSessionUser);
       const { canceled, filePath } = await dialog.showSaveDialog({
-        title: 'Backup Database Ranum Pos (.db)',
+        title: 'Cadangkan Database Ranum Pos (.db)',
         defaultPath: path.join(app.getPath('documents'), formatBackupFilename()),
         filters: [{ name: 'SQLite Database', extensions: ['db'] }]
       });
       if (canceled || !filePath) return ok(null);
-      return ok(backupDatabase(db, currentSessionUser, filePath));
+      return ok(backupDatabase(db, currentSessionUser, filePath, dbPath));
     } catch (err) {
       return fail(err);
     }
@@ -603,14 +634,21 @@ function registerIpcHandlers(): void {
       const ctx = ensureDb();
       requireOwner(currentSessionUser);
       const { canceled, filePaths } = await dialog.showOpenDialog({
-        title: 'Pilih File Backup Database Ranum Pos (.db)',
+        title: 'Pilih File Cadangan Database Ranum Pos (.db)',
         properties: ['openFile'],
         filters: [{ name: 'SQLite Database', extensions: ['db'] }]
       });
       if (canceled || filePaths.length === 0) return ok(null);
 
       const sourcePath = filePaths[0];
-      dbCtx = restoreDatabase(ctx, currentSessionUser, sourcePath);
+      try {
+        dbCtx = restoreDatabase(ctx, currentSessionUser, sourcePath);
+      } catch (restoreErr) {
+        // Jika restore gagal setelah koneksi lama ditutup, reset referensi agar ensureDb() membuka ulang DB aktif
+        dbCtx = null;
+        throw restoreErr;
+      }
+      clearRememberedSession(dbCtx.db);
       // Kosongkan sesi agar pengguna login ulang memakai data database hasil restore
       currentSessionUser = null;
       return ok({ restoredFrom: sourcePath });
@@ -622,14 +660,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle('pos:resetApplicationDatabase', async (_event, input: ResetApplicationInput) => {
     try {
       const ctx = ensureDb();
-      const { nextCtx, autoBackupPath } = await resetApplicationDatabase(
-        ctx,
-        currentSessionUser,
-        input
-      );
-      dbCtx = nextCtx;
+      let result: { nextCtx: DatabaseContext; autoBackupPath: string };
+      try {
+        result = await resetApplicationDatabase(ctx, currentSessionUser, input);
+      } catch (resetErr) {
+        dbCtx = null;
+        throw resetErr;
+      }
+      dbCtx = result.nextCtx;
       currentSessionUser = null;
-      return ok({ autoBackupPath });
+      return ok({ autoBackupPath: result.autoBackupPath });
     } catch (err) {
       return fail(err);
     }
@@ -638,6 +678,137 @@ function registerIpcHandlers(): void {
   ipcMain.handle('pos:setNativeTheme', async (_event, theme: 'light' | 'dark') => {
     nativeTheme.themeSource = theme === 'dark' ? 'dark' : 'light';
     return ok(null);
+  });
+
+  // Diskon & Voucher
+  ipcMain.handle('pos:listVouchers', () => {
+    try {
+      const { db } = ensureDb();
+      return ok(listVouchers(db, currentSessionUser));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:createVoucher', (_event, input: VoucherCreateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(createVoucher(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:updateVoucher', (_event, input: VoucherUpdateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(updateVoucher(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:toggleVoucherActive', (_event, voucherId: number, isActive: boolean) => {
+    try {
+      const { db } = ensureDb();
+      return ok(toggleVoucherActive(db, currentSessionUser, voucherId, isActive));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:deleteVoucher', (_event, voucherId: number) => {
+    try {
+      const { db } = ensureDb();
+      deleteVoucher(db, currentSessionUser, voucherId);
+      return ok(null);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:validateVoucherCode', (_event, code: string, subtotal: number) => {
+    try {
+      const { db } = ensureDb();
+      return ok(validateVoucherCode(db, currentSessionUser, code, subtotal));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  // Manajemen Supplier & Pembanding Harga (OWNER)
+  ipcMain.handle('pos:listSuppliers', () => {
+    try {
+      const { db } = ensureDb();
+      return ok(listSuppliers(db, currentSessionUser));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:createSupplier', (_event, input: SupplierCreateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(createSupplier(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:updateSupplier', (_event, input: SupplierUpdateInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(updateSupplier(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:toggleSupplierActive', (_event, supplierId: number, isActive: boolean) => {
+    try {
+      const { db } = ensureDb();
+      return ok(toggleSupplierActive(db, currentSessionUser, supplierId, isActive));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:deleteSupplier', (_event, supplierId: number) => {
+    try {
+      const { db } = ensureDb();
+      deleteSupplier(db, currentSessionUser, supplierId);
+      return ok(null);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:upsertSupplierPrice', (_event, input: SupplierPriceUpsertInput) => {
+    try {
+      const { db } = ensureDb();
+      return ok(upsertSupplierPrice(db, currentSessionUser, input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:deleteSupplierPrice', (_event, priceId: number) => {
+    try {
+      const { db } = ensureDb();
+      deleteSupplierPrice(db, currentSessionUser, priceId);
+      return ok(null);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:getProductSupplierComparison', (_event, productId?: number | null) => {
+    try {
+      const { db } = ensureDb();
+      return ok(getProductSupplierComparison(db, currentSessionUser, productId));
+    } catch (err) {
+      return fail(err);
+    }
   });
 }
 
@@ -695,6 +866,18 @@ app.whenReady().then(() => {
       createMainWindow();
     }
   });
+});
+
+app.on('before-quit', () => {
+  if (dbCtx) {
+    try {
+      dbCtx.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      dbCtx.db.close();
+    } catch {
+      // ignore close error on shutdown
+    }
+    dbCtx = null;
+  }
 });
 
 app.on('window-all-closed', () => {

@@ -26,13 +26,16 @@ export function PaymentModal({
   onComplete
 }: PaymentModalProps) {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
-  const [paidAmount, setPaidAmount] = useState<number>(totalAmount);
+  const [paidInput, setPaidInput] = useState<string>(String(totalAmount));
 
   useEffect(() => {
     if (!isOpen) return;
     setPaymentMethod('CASH');
-    setPaidAmount(totalAmount);
+    setPaidInput(String(totalAmount));
   }, [isOpen, totalAmount]);
+
+  const parsedPaid = Number.parseInt(paidInput, 10);
+  const paidAmount = Number.isFinite(parsedPaid) && parsedPaid >= 0 ? parsedPaid : 0;
 
   const paymentCalc = calculateChange(totalAmount, paidAmount, paymentMethod);
   const canConfirm = !submitting && totalAmount >= 0 && paymentCalc.isSufficient;
@@ -61,8 +64,12 @@ export function PaymentModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="card-ranum w-full max-w-lg p-6">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+    >
+      <div className="card-ranum max-h-[90vh] w-full max-w-lg overflow-y-auto p-6">
         <div className="mb-4 flex items-center justify-between border-b border-border-soft pb-3">
           <div>
             <h3 className="text-lg font-bold text-brand-navy">Pembayaran</h3>
@@ -103,7 +110,7 @@ export function PaymentModal({
                   type="button"
                   onClick={() => {
                     setPaymentMethod(key);
-                    if (key !== 'CASH') setPaidAmount(totalAmount);
+                    if (key !== 'CASH') setPaidInput(String(totalAmount));
                   }}
                   className={`flex flex-col items-center gap-1.5 rounded-xl border px-3 py-3 text-xs font-semibold transition-colors ${
                     paymentMethod === key
@@ -129,12 +136,11 @@ export function PaymentModal({
                   type="number"
                   autoFocus
                   min={0}
-                  step={100}
-                  value={paidAmount}
-                  onChange={(e) => {
-                    const parsed = Number.parseInt(e.target.value, 10);
-                    setPaidAmount(Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
-                  }}
+                  step={1}
+                  value={paidInput}
+                  placeholder="0"
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => setPaidInput(e.target.value)}
                   className="input-ranum w-full bg-card px-4 py-2.5 text-xl font-bold text-brand-navy tabular-nums"
                 />
               </div>
@@ -142,7 +148,7 @@ export function PaymentModal({
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setPaidAmount(totalAmount)}
+                  onClick={() => setPaidInput(String(totalAmount))}
                   className="rounded-lg border border-brand-navy/30 bg-brand-navy/5 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-navy/10"
                 >
                   Uang Pas
@@ -151,7 +157,7 @@ export function PaymentModal({
                   <button
                     key={nominal}
                     type="button"
-                    onClick={() => setPaidAmount(nominal)}
+                    onClick={() => setPaidInput(String(nominal))}
                     className="rounded-lg border border-border-soft bg-subtle px-3 py-1.5 text-xs font-semibold text-text-primary tabular-nums hover:bg-border-soft/70"
                   >
                     {formatRupiah(nominal)}

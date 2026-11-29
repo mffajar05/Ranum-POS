@@ -35,21 +35,41 @@ export function formatBackupFilename(now = new Date()): string {
 export function backupDatabase(
   db: DatabaseSync,
   actor: UserPublic | null,
-  targetFilePath: string
+  targetFilePath: string,
+  activeDbPath?: string
 ): { filePath: string } {
   const owner = requireOwner(actor);
 
   const resolvedTarget = path.resolve(targetFilePath);
-  fs.mkdirSync(path.dirname(resolvedTarget), { recursive: true });
-
-  // VACUUM INTO menolak menimpa file yang sudah ada, hapus target lama jika user memilih overwrite di dialog
-  if (fs.existsSync(resolvedTarget)) {
-    fs.unlinkSync(resolvedTarget);
+  if (activeDbPath && activeDbPath !== ':memory:' && path.resolve(activeDbPath) === resolvedTarget) {
+    throw new Error('File cadangan tidak boleh menimpa file database yang sedang aktif.');
   }
 
-  // Escape single quote untuk statement SQLite VACUUM INTO
-  const escapedPath = resolvedTarget.replace(/'/g, "''");
-  db.exec(`VACUUM INTO '${escapedPath}';`);
+  fs.mkdirSync(path.dirname(resolvedTarget), { recursive: true });
+
+  // Tulis ke file sementara terlebih dahulu lalu rename atomik agar file lama tidak rusak bila disk penuh
+  const tmpTarget = `${resolvedTarget}.tmp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  if (fs.existsSync(tmpTarget)) {
+    fs.unlinkSync(tmpTarget);
+  }
+
+  const escapedTmpPath = tmpTarget.replace(/'/g, "''");
+  try {
+    db.exec(`VACUUM INTO '${escapedTmpPath}';`);
+    if (fs.existsSync(resolvedTarget)) {
+      fs.unlinkSync(resolvedTarget);
+    }
+    fs.renameSync(tmpTarget, resolvedTarget);
+  } catch (err) {
+    if (fs.existsSync(tmpTarget)) {
+      try {
+        fs.unlinkSync(tmpTarget);
+      } catch {
+        // ignore cleanup error
+      }
+    }
+    throw err;
+  }
 
   logActivity(db, {
     userId: owner.id,
@@ -58,7 +78,7 @@ export function backupDatabase(
     actionType: 'DB_BACKUP',
     entityType: 'database',
     entityId: path.basename(resolvedTarget),
-    summary: `Membuat backup database ke "${path.basename(resolvedTarget)}"`,
+    summary: `Membuat cadangan database ke "${path.basename(resolvedTarget)}"`,
     metadata: { filePath: resolvedTarget }
   });
 
@@ -259,32 +279,40 @@ export async function resetApplicationDatabase(
 
   const walPath = `${resolvedDest}-wal`;
   const shmPath = `${resolvedDest}-shm`;
-  if (fs.existsSync(resolvedDest)) fs.unlinkSync(resolvedDest);
-  if (fs.existsSync(walPath)) fs.unlinkSync(walPath);
-  if (fs.existsSync(shmPath)) fs.unlinkSync(shmPath);
+  try {
+    if (fs.existsSync(resolvedDest)) fs.unlinkSync(resolvedDest);
+    if (fs.existsSync(walPath)) fs.unlinkSync(walPath);
+    if (fs.existsSync(shmPath)) fs.unlinkSync(shmPath);
 
-  // 3. Inisialisasi ulang DB segar
-  const withSamples = Boolean(input.includeSampleProducts);
-  const nextCtx = initDatabase(resolvedDest, {
-    seedCategories: withSamples,
-    seedProducts: withSamples
-  });
+    // 3. Inisialisasi ulang DB segar
+    const withSamples = Boolean(input.includeSampleProducts);
+    const nextCtx = initDatabase(resolvedDest, {
+      seedCategories: withSamples,
+      seedProducts: withSamples
+    });
 
-  logActivity(nextCtx.db, {
-    userId: null,
-    userName: owner.full_name,
-    userRole: 'OWNER',
-    actionType: 'DB_RESET',
-    entityType: 'database',
-    entityId: path.basename(autoBackupPath),
-    summary: `Melakukan reset menyeluruh aplikasi (${
-      withSamples ? 'dengan 5 kategori & 10 produk contoh' : 'kosong total 0 kategori & 0 produk'
-    }). Backup pengaman: ${path.basename(autoBackupPath)}`,
-    metadata: {
-      includeSampleProducts: withSamples,
-      autoBackupPath
+    logActivity(nextCtx.db, {
+      userId: null,
+      userName: owner.full_name,
+      userRole: 'OWNER',
+      actionType: 'DB_RESET',
+      entityType: 'database',
+      entityId: path.basename(autoBackupPath),
+      summary: `Melakukan reset menyeluruh aplikasi (${
+        withSamples ? 'dengan 5 kategori & 10 produk contoh' : 'kosong total 0 kategori & 0 produk'
+      }). Cadangan pengaman: ${path.basename(autoBackupPath)}`,
+      metadata: {
+        includeSampleProducts: withSamples,
+        autoBackupPath
+      }
+    });
+
+    return { nextCtx, autoBackupPath };
+  } catch (err) {
+    // Pulihkan dari salinan pengaman bila terjadi kegagalan sistem file setelah koneksi ditutup
+    if (fs.existsSync(autoBackupPath) && !fs.existsSync(resolvedDest)) {
+      fs.copyFileSync(autoBackupPath, resolvedDest);
     }
-  });
-
-  return { nextCtx, autoBackupPath };
+    throw err;
+  }
 }

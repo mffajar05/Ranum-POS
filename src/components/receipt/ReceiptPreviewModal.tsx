@@ -54,12 +54,16 @@ export function ReceiptPreviewModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+    >
       <div className="card-ranum flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden">
         <div className="flex items-center justify-between border-b border-border-soft px-5 py-3.5">
           <div>
             <h3 className="text-base font-bold text-brand-navy">
-              Preview Struk ({settings.paper_width})
+              Pratinjau Struk ({settings.paper_width})
             </h3>
             <p className="text-xs text-text-muted">{transaction.invoice_number}</p>
           </div>
@@ -67,7 +71,7 @@ export function ReceiptPreviewModal({
             type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-text-muted hover:bg-subtle"
-            aria-label="Tutup preview struk"
+            aria-label="Tutup pratinjau struk"
           >
             <X className="h-5 w-5" />
           </button>

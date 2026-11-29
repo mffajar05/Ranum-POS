@@ -15,15 +15,15 @@ interface CustomItemModalProps {
 
 export function CustomItemModal({ isOpen, onClose, onConfirm }: CustomItemModalProps) {
   const [itemName, setItemName] = useState('');
-  const [qty, setQty] = useState<number>(1);
-  const [unitPrice, setUnitPrice] = useState<number>(0);
+  const [qtyInput, setQtyInput] = useState<string>('1');
+  const [priceInput, setPriceInput] = useState<string>('');
   const [itemNote, setItemNote] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
     setItemName('');
-    setQty(1);
-    setUnitPrice(0);
+    setQtyInput('1');
+    setPriceInput('');
     setItemNote('');
   }, [isOpen]);
 
@@ -38,7 +38,11 @@ export function CustomItemModal({ isOpen, onClose, onConfirm }: CustomItemModalP
 
   if (!isOpen) return null;
 
-  const subtotal = Math.max(1, qty) * Math.max(0, unitPrice);
+  const parsedQty = Number.parseInt(qtyInput, 10);
+  const parsedPrice = Number.parseInt(priceInput, 10);
+  const qty = Number.isFinite(parsedQty) && parsedQty >= 1 ? parsedQty : 1;
+  const unitPrice = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
+  const subtotal = qty * unitPrice;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -48,8 +52,12 @@ export function CustomItemModal({ isOpen, onClose, onConfirm }: CustomItemModalP
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="card-ranum w-full max-w-md p-6">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+    >
+      <div className="card-ranum max-h-[90vh] w-full max-w-md overflow-y-auto p-6">
         <div className="mb-4 flex items-center justify-between border-b border-border-soft pb-3">
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-navy/10 text-brand-navy">
@@ -94,8 +102,13 @@ export function CustomItemModal({ isOpen, onClose, onConfirm }: CustomItemModalP
                 required
                 min={1}
                 step={1}
-                value={qty}
-                onChange={(e) => setQty(Math.max(1, parseInt(e.target.value || '1', 10)))}
+                value={qtyInput}
+                placeholder="1"
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setQtyInput(e.target.value)}
+                onBlur={() => {
+                  if (!Number.isFinite(parsedQty) || parsedQty < 1) setQtyInput('1');
+                }}
                 className="input-ranum w-full px-3 py-2 text-sm font-semibold tabular-nums"
               />
             </div>
@@ -107,9 +120,10 @@ export function CustomItemModal({ isOpen, onClose, onConfirm }: CustomItemModalP
                 type="number"
                 required
                 min={1}
-                step={100}
-                value={unitPrice || ''}
-                onChange={(e) => setUnitPrice(Math.max(0, parseInt(e.target.value || '0', 10)))}
+                step={1}
+                value={priceInput}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setPriceInput(e.target.value)}
                 placeholder="5000"
                 className="input-ranum w-full px-3 py-2 text-sm font-bold text-brand-navy tabular-nums"
               />

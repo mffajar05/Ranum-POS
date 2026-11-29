@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS transactions (
     payment_method TEXT NOT NULL CHECK (payment_method IN ('CASH', 'QRIS', 'TRANSFER')),
     subtotal INTEGER NOT NULL,
     discount_amount INTEGER NOT NULL DEFAULT 0,
+    voucher_id INTEGER,
+    voucher_code TEXT,
     total_amount INTEGER NOT NULL,
     paid_amount INTEGER NOT NULL,
     change_amount INTEGER NOT NULL DEFAULT 0,
@@ -61,7 +63,8 @@ CREATE TABLE IF NOT EXISTS transactions (
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     voided_at TEXT,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
-    FOREIGN KEY (voided_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    FOREIGN KEY (voided_by_user_id) REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY (voucher_id) REFERENCES vouchers(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS transaction_items (
@@ -94,10 +97,13 @@ CREATE TABLE IF NOT EXISTS stock_logs (
     unit_cost_snapshot INTEGER NOT NULL DEFAULT 0,
     reason TEXT NOT NULL CHECK (reason IN ('SALE', 'VOID_RETURN', 'RESTOCK', 'INTERNAL_USE', 'DAMAGED_LOST', 'ADJUSTMENT')),
     reference_id INTEGER,
+    supplier_id INTEGER,
+    supplier_name TEXT,
     note TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS expenses (
@@ -127,6 +133,48 @@ CREATE TABLE IF NOT EXISTS activity_logs (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS suppliers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    contact_person TEXT,
+    phone TEXT,
+    address TEXT,
+    notes TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS supplier_prices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    supplier_id INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+    buy_price INTEGER NOT NULL CHECK (buy_price > 0),
+    last_restock_at TEXT,
+    note TEXT,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    UNIQUE(supplier_id, product_id),
+    FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS vouchers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    discount_type TEXT NOT NULL CHECK (discount_type IN ('PERCENT', 'FIXED')),
+    discount_value INTEGER NOT NULL CHECK (discount_value > 0),
+    min_purchase INTEGER NOT NULL DEFAULT 0,
+    max_discount INTEGER,
+    usage_limit INTEGER,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    valid_from TEXT,
+    valid_until TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS store_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     store_name TEXT NOT NULL DEFAULT 'Nama Toko Anda',
@@ -138,7 +186,9 @@ CREATE TABLE IF NOT EXISTS store_settings (
     price_rounding_step INTEGER NOT NULL DEFAULT 100 CHECK (price_rounding_step IN (0, 100, 500)),
     allow_cashier_discount INTEGER NOT NULL DEFAULT 0,
     barcode_scanner_enabled INTEGER NOT NULL DEFAULT 0,
-    barcode_beep_enabled INTEGER NOT NULL DEFAULT 1
+    barcode_beep_enabled INTEGER NOT NULL DEFAULT 1,
+    allow_remember_login INTEGER NOT NULL DEFAULT 1,
+    remembered_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
 
 -- Indexes (14 indexes sesuai PRD Bagian 7)
@@ -156,6 +206,11 @@ CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);
 CREATE INDEX IF NOT EXISTS idx_activity_logs_created_at ON activity_logs(created_at);
 CREATE INDEX IF NOT EXISTS idx_activity_logs_user_id ON activity_logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_activity_logs_action ON activity_logs(action_type);
+CREATE INDEX IF NOT EXISTS idx_vouchers_code ON vouchers(code);
+CREATE INDEX IF NOT EXISTS idx_vouchers_active ON vouchers(is_active);
+CREATE INDEX IF NOT EXISTS idx_suppliers_active ON suppliers(is_active);
+CREATE INDEX IF NOT EXISTS idx_supplier_prices_product ON supplier_prices(product_id);
+CREATE INDEX IF NOT EXISTS idx_supplier_prices_supplier ON supplier_prices(supplier_id);
 
 -- Proteksi append-only pada activity_logs (mencegah UPDATE & DELETE di level database)
 CREATE TRIGGER IF NOT EXISTS trg_activity_logs_no_update

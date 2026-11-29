@@ -55,6 +55,40 @@ export function getStoreSettings(db: DatabaseSync): StoreSettings {
   return row;
 }
 
+export function setRememberedSession(db: DatabaseSync, userId: number | null): void {
+  db.prepare(`UPDATE store_settings SET remembered_user_id = ? WHERE id = 1`).run(userId);
+}
+
+export function clearRememberedSession(db: DatabaseSync): void {
+  db.prepare(`UPDATE store_settings SET remembered_user_id = NULL WHERE id = 1`).run();
+}
+
+/**
+ * Memulihkan sesi pengguna yang sebelumnya memilih "Tetap masuk di perangkat ini".
+ * Memvalidasi ulang kebijakan allow_remember_login serta status aktif akun di tabel users.
+ */
+export function restoreRememberedSession(db: DatabaseSync): UserPublic | null {
+  const settings = getStoreSettings(db);
+  if (!settings || settings.allow_remember_login !== 1 || !settings.remembered_user_id) {
+    return null;
+  }
+
+  const user = db
+    .prepare(
+      `SELECT id, full_name, username, role, is_active, created_at, updated_at
+       FROM users
+       WHERE id = ? AND is_active = 1`
+    )
+    .get(settings.remembered_user_id) as unknown as UserPublic | undefined;
+
+  if (!user) {
+    clearRememberedSession(db);
+    return null;
+  }
+
+  return user;
+}
+
 export function getBootstrapInfo(db: DatabaseSync, dbPath: string): BootstrapInfo {
   const countRow = db.prepare(`SELECT COUNT(*) AS total FROM users`).get() as { total: number };
   const activeUsers = db
@@ -108,6 +142,12 @@ export async function setupFirstOwner(
       .run(fullName, username, passwordHash);
 
     const newUserId = Number(result.lastInsertRowid);
+    if (input.rememberMe !== false) {
+      db.prepare(
+        `UPDATE store_settings SET remembered_user_id = ? WHERE id = 1 AND allow_remember_login = 1`
+      ).run(newUserId);
+    }
+
     const created = db
       .prepare(
         `SELECT id, full_name, username, role, is_active, created_at, updated_at FROM users WHERE id = ?`
@@ -185,6 +225,13 @@ export async function loginUser(db: DatabaseSync, input: LoginInput): Promise<Us
   }
 
   const publicUser = toPublicUser(row);
+  const settings = getStoreSettings(db);
+  if (input.rememberMe !== false && settings.allow_remember_login === 1) {
+    setRememberedSession(db, publicUser.id);
+  } else {
+    clearRememberedSession(db);
+  }
+
   logActivity(db, {
     userId: publicUser.id,
     userName: publicUser.full_name,
@@ -199,6 +246,7 @@ export async function loginUser(db: DatabaseSync, input: LoginInput): Promise<Us
 }
 
 export function logoutUser(db: DatabaseSync, actor: UserPublic | null): void {
+  clearRememberedSession(db);
   if (!actor) return;
   logActivity(db, {
     userId: actor.id,
@@ -303,6 +351,12 @@ export function toggleUserActive(
     `UPDATE users SET is_active = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
   ).run(nextVal, userId);
 
+  if (!isActive) {
+    db.prepare(
+      `UPDATE store_settings SET remembered_user_id = NULL WHERE id = 1 AND remembered_user_id = ?`
+    ).run(userId);
+  }
+
   const updated = db
     .prepare(
       `SELECT id, full_name, username, role, is_active, created_at, updated_at FROM users WHERE id = ?`
@@ -349,6 +403,11 @@ export async function resetUserPassword(
     db.prepare(
       `UPDATE users SET password_hash = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
     ).run(passwordHash, userId);
+
+    // Paksa login ulang bila akun yang direset password-nya sedang tersimpan di sesi tetap masuk
+    db.prepare(
+      `UPDATE store_settings SET remembered_user_id = NULL WHERE id = 1 AND remembered_user_id = ?`
+    ).run(userId);
 
     logActivity(db, {
       userId: owner.id,

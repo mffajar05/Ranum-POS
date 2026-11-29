@@ -17,7 +17,7 @@ import { canAccessRoute, filterPublicProduct, requireOwner } from '../src/lib/rb
 import type { OwnerProduct } from '../src/types/pos';
 
 describe('Fase 1 — Database Schema, Seed, Auth Argon2, RBAC 3 Lapis & Audit Log', () => {
-  it('menginisialisasi 9 tabel, 14 index, dan kondisi awal bersih 0 kategori & 0 produk secara default', () => {
+  it('menginisialisasi 12 tabel, 20 index, dan kondisi awal bersih 0 kategori & 0 produk secara default', () => {
     const { db } = initDatabase(':memory:');
 
     const tables = db
@@ -31,15 +31,18 @@ describe('Fase 1 — Database Schema, Seed, Auth Argon2, RBAC 3 Lapis & Audit Lo
       'products',
       'stock_logs',
       'store_settings',
+      'supplier_prices',
+      'suppliers',
       'transaction_items',
       'transactions',
-      'users'
+      'users',
+      'vouchers'
     ]);
 
     const indexes = db
       .prepare(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'`)
       .all() as { name: string }[];
-    expect(indexes.length).toBe(14);
+    expect(indexes.length).toBe(20);
 
     const catCount = (db.prepare(`SELECT COUNT(*) AS c FROM categories`).get() as { c: number }).c;
     const prodCount = (db.prepare(`SELECT COUNT(*) AS c FROM products`).get() as { c: number }).c;

@@ -34,6 +34,7 @@ export function HistoryPage() {
 
   // Filter khusus OWNER (CASHIER tetap dibatasi hari ini & miliknya di server)
   const [searchInvoice, setSearchInvoice] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | 'ALL'>('ALL');
@@ -42,6 +43,13 @@ export function HistoryPage() {
 
   const [previewTx, setPreviewTx] = useState<TransactionDetail | null>(null);
   const [voidTarget, setVoidTarget] = useState<TransactionListItem | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchInvoice.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInvoice]);
 
   const loadTransactions = useCallback(async () => {
     setLoading(true);
@@ -53,7 +61,7 @@ export function HistoryPage() {
           paymentMethod,
           status: statusFilter,
           cashierId: isOwner && cashierId !== 'ALL' ? Number(cashierId) : null,
-          searchInvoice: searchInvoice.trim() || undefined
+          searchInvoice: debouncedSearch || undefined
         })
       );
       setTransactions(data);
@@ -62,7 +70,7 @@ export function HistoryPage() {
     } finally {
       setLoading(false);
     }
-  }, [isOwner, startDate, endDate, paymentMethod, statusFilter, cashierId, searchInvoice, showToast]);
+  }, [isOwner, startDate, endDate, paymentMethod, statusFilter, cashierId, debouncedSearch, showToast]);
 
   useEffect(() => {
     void loadTransactions();
@@ -88,7 +96,7 @@ export function HistoryPage() {
   const handleVoid = async (txId: number, reason: string) => {
     try {
       const updated = unwrapResult(await getPosApi().voidTransaction(txId, reason));
-      showToast(`Transaksi ${updated.invoice_number} berhasil dibatalkan (VOID).`, 'info');
+      showToast(`Transaksi ${updated.invoice_number} berhasil dibatalkan.`, 'info');
       await loadTransactions();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal membatalkan transaksi.', 'error');
@@ -103,7 +111,7 @@ export function HistoryPage() {
           <h2 className="text-xl font-bold text-brand-navy">Riwayat Transaksi</h2>
           <p className="text-sm text-text-muted">
             {isOwner
-              ? 'Semua transaksi lintas kasir dan tanggal, cetak ulang struk, serta pembatalan (Void).'
+              ? 'Semua transaksi lintas kasir dan tanggal, cetak ulang struk, serta pembatalan transaksi.'
               : 'Menampilkan transaksi milik Anda hari ini untuk lihat detail dan cetak ulang struk.'}
           </p>
         </div>
@@ -119,6 +127,7 @@ export function HistoryPage() {
               type="button"
               onClick={() => {
                 setSearchInvoice('');
+                setDebouncedSearch('');
                 setStartDate('');
                 setEndDate('');
                 setPaymentMethod('ALL');
@@ -144,68 +153,102 @@ export function HistoryPage() {
       </div>
 
       {/* Bar Filter */}
-      <div className="card-ranum grid grid-cols-1 gap-2.5 p-3.5 sm:grid-cols-2 lg:grid-cols-7">
-        <div className="relative sm:col-span-2">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-          <input
-            type="text"
-            value={searchInvoice}
-            onChange={(e) => setSearchInvoice(e.target.value)}
-            placeholder="Cari nomor struk (INV-...)"
-            className="input-ranum w-full py-2 pl-9 pr-3 text-xs"
-          />
+      <div className="card-ranum flex flex-wrap items-end gap-2.5 p-3.5">
+        <div className="min-w-[200px] flex-[1.5]">
+          <label className="mb-1 block text-[11px] font-semibold text-text-muted">
+            Cari No. Struk
+          </label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+            <input
+              type="text"
+              value={searchInvoice}
+              onChange={(e) => setSearchInvoice(e.target.value)}
+              placeholder="Contoh: INV-..."
+              className="input-ranum w-full py-2 pl-9 pr-3 text-xs"
+            />
+          </div>
         </div>
 
-        <select
-          value={paymentMethod}
-          onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod | 'ALL')}
-          className="input-ranum px-3 py-2 text-xs"
-        >
-          <option value="ALL">Semua Metode</option>
-          <option value="CASH">Tunai</option>
-          <option value="QRIS">QRIS</option>
-          <option value="TRANSFER">Transfer Bank</option>
-        </select>
+        <div className="min-w-[135px] flex-1">
+          <label className="mb-1 block text-[11px] font-semibold text-text-muted">
+            Metode Bayar
+          </label>
+          <select
+            value={paymentMethod}
+            onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod | 'ALL')}
+            className="input-ranum w-full px-3 py-2 text-xs"
+          >
+            <option value="ALL">Semua Metode</option>
+            <option value="CASH">Tunai</option>
+            <option value="QRIS">QRIS</option>
+            <option value="TRANSFER">Transfer Bank</option>
+          </select>
+        </div>
 
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as TransactionStatus | 'ALL')}
-          className="input-ranum px-3 py-2 text-xs"
-        >
-          <option value="ALL">Semua Status</option>
-          <option value="COMPLETED">Lunas</option>
-          <option value="VOID">Dibatalkan (Void)</option>
-        </select>
+        <div className="min-w-[135px] flex-1">
+          <label className="mb-1 block text-[11px] font-semibold text-text-muted">Status</label>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as TransactionStatus | 'ALL')}
+            className="input-ranum w-full px-3 py-2 text-xs"
+          >
+            <option value="ALL">Semua Status</option>
+            <option value="COMPLETED">Lunas</option>
+            <option value="VOID">Dibatalkan</option>
+          </select>
+        </div>
 
         {isOwner && (
           <>
-            <select
-              value={cashierId}
-              onChange={(e) => setCashierId(e.target.value)}
-              className="input-ranum px-3 py-2 text-xs"
-            >
-              <option value="ALL">Semua Kasir</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.full_name}
-                </option>
-              ))}
-            </select>
+            <div className="min-w-[140px] flex-1">
+              <label className="mb-1 block text-[11px] font-semibold text-text-muted">Kasir</label>
+              <select
+                value={cashierId}
+                onChange={(e) => setCashierId(e.target.value)}
+                className="input-ranum w-full px-3 py-2 text-xs"
+              >
+                <option value="ALL">Semua Kasir</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.full_name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="input-ranum px-3 py-2 text-xs"
-              aria-label="Tanggal mulai"
-            />
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="input-ranum px-3 py-2 text-xs"
-              aria-label="Tanggal akhir"
-            />
+            <div className="min-w-[140px] flex-1">
+              <label className="mb-1 block text-[11px] font-semibold text-text-muted">
+                Dari Tanggal
+              </label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setStartDate(v);
+                  if (v && endDate && v > endDate) setEndDate(v);
+                }}
+                className="input-ranum w-full px-3 py-2 text-xs"
+                aria-label="Tanggal mulai"
+              />
+            </div>
+            <div className="min-w-[140px] flex-1">
+              <label className="mb-1 block text-[11px] font-semibold text-text-muted">
+                Sampai Tanggal
+              </label>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setEndDate(v);
+                  if (v && startDate && v < startDate) setStartDate(v);
+                }}
+                className="input-ranum w-full px-3 py-2 text-xs"
+                aria-label="Tanggal akhir"
+              />
+            </div>
           </>
         )}
       </div>
@@ -257,7 +300,7 @@ export function HistoryPage() {
                     ) : (
                       <div>
                         <span className="rounded-full bg-danger/15 px-2.5 py-0.5 text-xs font-semibold text-danger">
-                          VOID
+                          Dibatalkan
                         </span>
                         {tx.void_reason && (
                           <p className="mt-0.5 max-w-[180px] truncate text-[10px] text-text-muted" title={tx.void_reason}>
@@ -285,13 +328,20 @@ export function HistoryPage() {
                           className="inline-flex items-center gap-1 rounded-lg border border-danger/30 bg-card px-2.5 py-1.5 text-xs font-semibold text-danger hover:bg-danger/10"
                         >
                           <Ban className="h-3.5 w-3.5" />
-                          <span>Void</span>
+                          <span>Batalkan</span>
                         </button>
                       )}
                     </div>
                   </td>
                 </tr>
               ))}
+              {loading && transactions.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-sm text-text-muted">
+                    Memuat riwayat transaksi...
+                  </td>
+                </tr>
+              )}
               {!loading && transactions.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-sm text-text-muted">

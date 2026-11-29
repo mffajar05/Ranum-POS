@@ -18,7 +18,12 @@ import type {
   StockLogFilter,
   StockMovementInput,
   StoreSettingsUpdateInput,
-  TransactionFilter
+  SupplierCreateInput,
+  SupplierPriceUpsertInput,
+  SupplierUpdateInput,
+  TransactionFilter,
+  VoucherCreateInput,
+  VoucherUpdateInput
 } from '../src/types/pos';
 
 const posApi: PosIpcApi = {
@@ -96,7 +101,31 @@ const posApi: PosIpcApi = {
   restoreDatabase: () => ipcRenderer.invoke('pos:restoreDatabase'),
   resetApplicationDatabase: (input: ResetApplicationInput) =>
     ipcRenderer.invoke('pos:resetApplicationDatabase', input),
-  setNativeTheme: (theme: 'light' | 'dark') => ipcRenderer.invoke('pos:setNativeTheme', theme)
+  setNativeTheme: (theme: 'light' | 'dark') => ipcRenderer.invoke('pos:setNativeTheme', theme),
+
+  // Diskon & Voucher
+  listVouchers: () => ipcRenderer.invoke('pos:listVouchers'),
+  createVoucher: (input: VoucherCreateInput) => ipcRenderer.invoke('pos:createVoucher', input),
+  updateVoucher: (input: VoucherUpdateInput) => ipcRenderer.invoke('pos:updateVoucher', input),
+  toggleVoucherActive: (voucherId: number, isActive: boolean) =>
+    ipcRenderer.invoke('pos:toggleVoucherActive', voucherId, isActive),
+  deleteVoucher: (voucherId: number) => ipcRenderer.invoke('pos:deleteVoucher', voucherId),
+  validateVoucherCode: (code: string, subtotal: number) =>
+    ipcRenderer.invoke('pos:validateVoucherCode', code, subtotal),
+
+  // Manajemen Supplier & Pembanding Harga
+  listSuppliers: () => ipcRenderer.invoke('pos:listSuppliers'),
+  createSupplier: (input: SupplierCreateInput) => ipcRenderer.invoke('pos:createSupplier', input),
+  updateSupplier: (input: SupplierUpdateInput) => ipcRenderer.invoke('pos:updateSupplier', input),
+  toggleSupplierActive: (supplierId: number, isActive: boolean) =>
+    ipcRenderer.invoke('pos:toggleSupplierActive', supplierId, isActive),
+  deleteSupplier: (supplierId: number) => ipcRenderer.invoke('pos:deleteSupplier', supplierId),
+  upsertSupplierPrice: (input: SupplierPriceUpsertInput) =>
+    ipcRenderer.invoke('pos:upsertSupplierPrice', input),
+  deleteSupplierPrice: (priceId: number) =>
+    ipcRenderer.invoke('pos:deleteSupplierPrice', priceId),
+  getProductSupplierComparison: (productId?: number | null) =>
+    ipcRenderer.invoke('pos:getProductSupplierComparison', productId)
 };
 
 contextBridge.exposeInMainWorld('posApi', posApi);

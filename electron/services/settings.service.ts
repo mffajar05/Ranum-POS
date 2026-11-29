@@ -31,6 +31,14 @@ export function updateStoreSettings(
     ? input.price_rounding_step
     : 100;
 
+  const currentSettings = getStoreSettings(db);
+  const allowRememberLogin =
+    input.allow_remember_login !== undefined
+      ? input.allow_remember_login
+        ? 1
+        : 0
+      : currentSettings.allow_remember_login;
+
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare(
@@ -44,7 +52,9 @@ export function updateStoreSettings(
            price_rounding_step = ?,
            allow_cashier_discount = ?,
            barcode_scanner_enabled = ?,
-           barcode_beep_enabled = ?
+           barcode_beep_enabled = ?,
+           allow_remember_login = ?,
+           remembered_user_id = CASE WHEN ? = 1 THEN remembered_user_id ELSE NULL END
        WHERE id = 1`
     ).run(
       storeName,
@@ -56,7 +66,9 @@ export function updateStoreSettings(
       roundingStep,
       input.allow_cashier_discount ? 1 : 0,
       input.barcode_scanner_enabled ? 1 : 0,
-      input.barcode_beep_enabled ? 1 : 0
+      input.barcode_beep_enabled ? 1 : 0,
+      allowRememberLogin,
+      allowRememberLogin
     );
 
     logActivity(db, {

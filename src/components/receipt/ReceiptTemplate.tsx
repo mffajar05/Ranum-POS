@@ -52,7 +52,7 @@ export function ReceiptTemplate({ transaction, settings }: ReceiptTemplateProps)
 
       {transaction.status === 'VOID' && (
         <div className="my-2 rounded border border-red-600 px-2 py-1 text-center text-[10px] font-bold text-red-600">
-          TRANSAKSI DIBATALKAN (VOID)
+          TRANSAKSI DIBATALKAN
         </div>
       )}
 
@@ -66,7 +66,9 @@ export function ReceiptTemplate({ transaction, settings }: ReceiptTemplateProps)
             <div className="flex justify-between gap-2 tabular-nums">
               <span className="text-slate-600">
                 {item.item_type === 'PPOB'
-                  ? `Tagihan ${formatRupiah(item.unit_price)} + Adm ${formatRupiah(item.admin_fee)}`
+                  ? item.qty > 1
+                    ? `${item.qty} x (Tagihan ${formatRupiah(item.unit_price)} + Adm ${formatRupiah(item.admin_fee)})`
+                    : `Tagihan ${formatRupiah(item.unit_price)} + Adm ${formatRupiah(item.admin_fee)}`
                   : `${item.qty} x ${formatRupiah(item.unit_price)}`}
               </span>
               <span className="font-semibold text-black">{formatRupiah(item.line_total)}</span>
@@ -88,7 +90,9 @@ export function ReceiptTemplate({ transaction, settings }: ReceiptTemplateProps)
         </div>
         {transaction.discount_amount > 0 && (
           <div className="flex justify-between">
-            <span>Diskon</span>
+            <span>
+              Diskon{transaction.voucher_code ? ` (${transaction.voucher_code})` : ''}
+            </span>
             <span>-{formatRupiah(transaction.discount_amount)}</span>
           </div>
         )}

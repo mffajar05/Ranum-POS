@@ -17,14 +17,14 @@ interface PpobModalProps {
 }
 
 export function PpobModal({ product, onClose, onConfirm }: PpobModalProps) {
-  const [baseAmount, setBaseAmount] = useState<number>(0);
-  const [adminFee, setAdminFee] = useState<number>(2500);
+  const [baseInput, setBaseInput] = useState<string>('');
+  const [adminInput, setAdminInput] = useState<string>('2500');
   const [itemNote, setItemNote] = useState('');
 
   useEffect(() => {
     if (!product) return;
-    setBaseAmount(0);
-    setAdminFee(product.sell_price > 0 ? product.sell_price : 2500);
+    setBaseInput('');
+    setAdminInput(String(product.sell_price > 0 ? product.sell_price : 2500));
     setItemNote('');
   }, [product]);
 
@@ -39,7 +39,11 @@ export function PpobModal({ product, onClose, onConfirm }: PpobModalProps) {
 
   if (!product) return null;
 
-  const totalCustomerPay = Math.max(0, baseAmount) + Math.max(0, adminFee);
+  const parsedBase = Number.parseInt(baseInput, 10);
+  const parsedAdmin = Number.parseInt(adminInput, 10);
+  const baseAmount = Number.isFinite(parsedBase) && parsedBase >= 0 ? parsedBase : 0;
+  const adminFee = Number.isFinite(parsedAdmin) && parsedAdmin >= 0 ? parsedAdmin : 0;
+  const totalCustomerPay = baseAmount + adminFee;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -56,8 +60,12 @@ export function PpobModal({ product, onClose, onConfirm }: PpobModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="card-ranum w-full max-w-md p-6">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+    >
+      <div className="card-ranum max-h-[90vh] w-full max-w-md overflow-y-auto p-6">
         <div className="mb-4 flex items-center justify-between border-b border-border-soft pb-3">
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-mustard/30 text-brand-navy">
@@ -88,9 +96,10 @@ export function PpobModal({ product, onClose, onConfirm }: PpobModalProps) {
               required
               autoFocus
               min={0}
-              step={100}
-              value={baseAmount || ''}
-              onChange={(e) => setBaseAmount(Math.max(0, parseInt(e.target.value || '0', 10)))}
+              step={1}
+              value={baseInput}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setBaseInput(e.target.value)}
               placeholder="Contoh: 150000"
               className="input-ranum w-full px-3.5 py-2.5 text-base font-bold text-brand-navy tabular-nums"
             />
@@ -104,9 +113,11 @@ export function PpobModal({ product, onClose, onConfirm }: PpobModalProps) {
               type="number"
               required
               min={0}
-              step={500}
-              value={adminFee}
-              onChange={(e) => setAdminFee(Math.max(0, parseInt(e.target.value || '0', 10)))}
+              step={1}
+              value={adminInput}
+              placeholder="0"
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setAdminInput(e.target.value)}
               className="input-ranum w-full px-3.5 py-2 text-sm font-semibold tabular-nums"
             />
           </div>

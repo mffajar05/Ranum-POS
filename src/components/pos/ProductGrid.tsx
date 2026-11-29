@@ -16,6 +16,7 @@ import { formatRupiah } from '@/lib/format';
 interface ProductGridProps {
   products: Array<PublicProduct | OwnerProduct>;
   categories: Category[];
+  loading?: boolean;
   activeCategory: number | 'ALL';
   searchQuery: string;
   scannerEnabled: boolean;
@@ -56,6 +57,7 @@ function getBadgeColor(type: ItemType): string {
 export function ProductGrid({
   products,
   categories,
+  loading = false,
   activeCategory,
   searchQuery,
   scannerEnabled,
@@ -77,7 +79,7 @@ export function ProductGrid({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Cari produk, jasa, atau SKU... (F1)"
+            placeholder="Cari nama barang, layanan, atau barcode... (F1)"
             className="input-ranum w-full bg-card py-2.5 pl-9 pr-3 text-sm"
           />
         </div>
@@ -88,10 +90,10 @@ export function ProductGrid({
           onClick={onToggleScanner}
           className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition-colors ${
             scannerEnabled
-              ? 'border-accent-teal bg-accent-teal text-white'
+              ? 'border-accent-teal/40 bg-accent-teal/15 text-accent-teal'
               : 'border-border-soft bg-card text-text-muted hover:border-brand-navy/40 hover:text-text-primary'
           }`}
-          title="Aktifkan/nonaktifkan listener scanner barcode USB/Bluetooth"
+          title="Aktifkan atau matikan pemindai barcode USB / Bluetooth"
         >
           <Barcode className="h-4 w-4" />
           <span>{scannerEnabled ? 'Scanner Aktif' : 'Mode Manual'}</span>
@@ -139,7 +141,11 @@ export function ProductGrid({
 
       {/* Grid Kartu Produk / Jasa */}
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-        {products.length > 0 ? (
+        {loading ? (
+          <div className="card-ranum flex flex-col items-center justify-center px-6 py-12 text-center text-xs text-text-muted">
+            Memuat katalog produk...
+          </div>
+        ) : products.length > 0 ? (
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
             {products.map((item) => {
               const isTracked = item.track_stock === 1;

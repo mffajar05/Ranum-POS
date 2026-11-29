@@ -47,9 +47,67 @@ export type AuditActionType =
   | 'USER_UPDATE'
   | 'USER_DEACTIVATE'
   | 'SETTINGS_UPDATE'
+  | 'VOUCHER_CREATE'
+  | 'VOUCHER_UPDATE'
+  | 'VOUCHER_DELETE'
+  | 'SUPPLIER_CREATE'
+  | 'SUPPLIER_UPDATE'
+  | 'SUPPLIER_DELETE'
+  | 'SUPPLIER_PRICE_UPSERT'
+  | 'SUPPLIER_PRICE_DELETE'
   | 'DB_BACKUP'
   | 'DB_RESTORE'
   | 'DB_RESET';
+
+export type VoucherDiscountType = 'PERCENT' | 'FIXED';
+
+export interface Voucher {
+  id: number;
+  code: string;
+  name: string;
+  discount_type: VoucherDiscountType;
+  discount_value: number;
+  min_purchase: number;
+  max_discount: number | null;
+  usage_limit: number | null;
+  used_count: number;
+  valid_from: string | null;
+  valid_until: string | null;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VoucherCreateInput {
+  code: string;
+  name: string;
+  discountType: VoucherDiscountType;
+  discountValue: number;
+  minPurchase?: number;
+  maxDiscount?: number | null;
+  usageLimit?: number | null;
+  validFrom?: string | null;
+  validUntil?: string | null;
+}
+
+export interface VoucherUpdateInput extends VoucherCreateInput {
+  id: number;
+}
+
+export interface AppliedVoucher {
+  id: number;
+  code: string;
+  name: string;
+  discount_type: VoucherDiscountType;
+  discount_value: number;
+  min_purchase: number;
+  max_discount: number | null;
+}
+
+export interface VoucherValidationResult {
+  voucher: AppliedVoucher;
+  discountAmount: number;
+}
 
 export type AppRouteKey =
   | 'cashier'
@@ -159,12 +217,15 @@ export interface StockLogItem {
   unit_cost_snapshot: number;
   reason: StockReason;
   reference_id: number | null;
+  supplier_id: number | null;
+  supplier_name: string | null;
   note: string | null;
   created_at: string;
 }
 
 export interface StockLogFilter {
   productId?: number | null;
+  supplierId?: number | null;
   direction?: StockDirection | 'ALL';
   startDate?: string;
   endDate?: string;
@@ -177,11 +238,76 @@ export interface StockMovementInput {
   /** Untuk RESTOCK/INTERNAL_USE/DAMAGED_LOST: jumlah > 0. Untuk ADJUSTMENT: jumlah stok fisik aktual >= 0 */
   quantity: number;
   note?: string;
+  /** Khusus RESTOCK: opsional pilih asal supplier */
+  supplierId?: number | null;
   /** Khusus RESTOCK: opsional perbarui harga modal */
   newCostPrice?: number | null;
   /** Khusus RESTOCK: opsional catat otomatis sebagai pengeluaran belanja stok */
   recordAsExpense?: boolean;
   expensePaymentMethod?: ExpensePaymentMethod;
+}
+
+export interface Supplier {
+  id: number;
+  name: string;
+  contact_person: string | null;
+  phone: string | null;
+  address: string | null;
+  notes: string | null;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+  product_count: number;
+  restock_count: number;
+}
+
+export interface SupplierCreateInput {
+  name: string;
+  contactPerson?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  notes?: string | null;
+}
+
+export interface SupplierUpdateInput extends SupplierCreateInput {
+  id: number;
+}
+
+export interface SupplierPriceUpsertInput {
+  supplierId: number;
+  productId: number;
+  buyPrice: number;
+  note?: string | null;
+}
+
+export interface SupplierPriceEntry {
+  id: number;
+  supplier_id: number;
+  supplier_name: string;
+  supplier_phone: string | null;
+  supplier_is_active: number;
+  product_id: number;
+  product_name: string;
+  product_sku: string | null;
+  product_unit: string;
+  product_cost_price: number;
+  buy_price: number;
+  last_restock_at: string | null;
+  note: string | null;
+  updated_at: string;
+  is_cheapest: boolean;
+  diff_from_cheapest: number;
+}
+
+export interface ProductSupplierComparison {
+  product_id: number;
+  product_name: string;
+  product_sku: string | null;
+  product_unit: string;
+  current_cost_price: number;
+  cheapest_price: number;
+  cheapest_supplier_name: string;
+  offers: SupplierPriceEntry[];
 }
 
 export interface CheckoutItemInput {
@@ -201,6 +327,7 @@ export interface CheckoutInput {
   items: CheckoutItemInput[];
   paymentMethod: PaymentMethod;
   discountAmount: number;
+  voucherCode?: string | null;
   paidAmount: number;
   notes?: string | null;
 }
@@ -212,6 +339,7 @@ export interface CheckoutResult {
   paymentMethod: PaymentMethod;
   subtotal: number;
   discountAmount: number;
+  voucherCode: string | null;
   totalAmount: number;
   paidAmount: number;
   changeAmount: number;
@@ -229,6 +357,8 @@ export interface TransactionListItem {
   payment_method: PaymentMethod;
   subtotal: number;
   discount_amount: number;
+  voucher_id?: number | null;
+  voucher_code?: string | null;
   total_amount: number;
   paid_amount: number;
   change_amount: number;
@@ -395,6 +525,8 @@ export interface StoreSettings {
   allow_cashier_discount: number;
   barcode_scanner_enabled: number;
   barcode_beep_enabled: number;
+  allow_remember_login: number;
+  remembered_user_id?: number | null;
 }
 
 export interface StoreSettingsUpdateInput {
@@ -408,6 +540,7 @@ export interface StoreSettingsUpdateInput {
   allow_cashier_discount: boolean;
   barcode_scanner_enabled: boolean;
   barcode_beep_enabled: boolean;
+  allow_remember_login?: boolean;
 }
 
 export interface CategoryDefaultUpdateItem {
@@ -452,11 +585,13 @@ export interface SetupOwnerInput {
   fullName: string;
   username: string;
   password: string;
+  rememberMe?: boolean;
 }
 
 export interface LoginInput {
   username: string;
   password: string;
+  rememberMe?: boolean;
 }
 
 export interface CreateUserInput {
@@ -541,6 +676,29 @@ export interface PosIpcApi {
     input: ResetApplicationInput
   ) => Promise<ApiResult<{ autoBackupPath: string }>>;
   setNativeTheme: (theme: 'light' | 'dark') => Promise<ApiResult<null>>;
+
+  // Diskon & Voucher
+  listVouchers: () => Promise<ApiResult<Voucher[]>>;
+  createVoucher: (input: VoucherCreateInput) => Promise<ApiResult<Voucher>>;
+  updateVoucher: (input: VoucherUpdateInput) => Promise<ApiResult<Voucher>>;
+  toggleVoucherActive: (voucherId: number, isActive: boolean) => Promise<ApiResult<Voucher>>;
+  deleteVoucher: (voucherId: number) => Promise<ApiResult<null>>;
+  validateVoucherCode: (
+    code: string,
+    subtotal: number
+  ) => Promise<ApiResult<VoucherValidationResult>>;
+
+  // Manajemen Supplier & Pembanding Harga (OWNER)
+  listSuppliers: () => Promise<ApiResult<Supplier[]>>;
+  createSupplier: (input: SupplierCreateInput) => Promise<ApiResult<Supplier>>;
+  updateSupplier: (input: SupplierUpdateInput) => Promise<ApiResult<Supplier>>;
+  toggleSupplierActive: (supplierId: number, isActive: boolean) => Promise<ApiResult<Supplier>>;
+  deleteSupplier: (supplierId: number) => Promise<ApiResult<null>>;
+  upsertSupplierPrice: (input: SupplierPriceUpsertInput) => Promise<ApiResult<SupplierPriceEntry>>;
+  deleteSupplierPrice: (priceId: number) => Promise<ApiResult<null>>;
+  getProductSupplierComparison: (
+    productId?: number | null
+  ) => Promise<ApiResult<ProductSupplierComparison[]>>;
 }
 
 declare global {

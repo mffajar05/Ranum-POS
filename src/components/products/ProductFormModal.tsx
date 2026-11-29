@@ -19,6 +19,7 @@ interface ProductFormModalProps {
   roundingStep: PriceRoundingStep;
   editingProduct: OwnerProduct | null;
   onClose: () => void;
+  onOpenCategoryManager?: () => void;
   onCreate: (input: ProductCreateInput) => Promise<void>;
   onUpdate: (input: ProductUpdateInput) => Promise<void>;
 }
@@ -38,6 +39,7 @@ export function ProductFormModal({
   roundingStep,
   editingProduct,
   onClose,
+  onOpenCategoryManager,
   onCreate,
   onUpdate
 }: ProductFormModalProps) {
@@ -200,7 +202,11 @@ export function ProductFormModal({
       : [];
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+    >
       <div className="card-ranum max-h-[90vh] w-full max-w-2xl overflow-y-auto p-6">
         <div className="mb-5 flex items-center justify-between border-b border-border-soft pb-3">
           <div>
@@ -230,6 +236,7 @@ export function ProductFormModal({
               <input
                 type="text"
                 required
+                autoFocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Contoh: Pulpen Standard AE7 atau Print Warna A4"
@@ -239,7 +246,7 @@ export function ProductFormModal({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-text-primary">
-                Kode / Barcode (SKU — Opsional)
+                Kode Barang / Barcode (Opsional)
               </label>
               <div className="relative">
                 <Barcode className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
@@ -250,16 +257,27 @@ export function ProductFormModal({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') e.preventDefault();
                   }}
-                  placeholder="Ketik atau scan barcode..."
+                  placeholder="Ketik atau pindai barcode..."
                   className="input-ranum w-full py-2 pl-9 pr-3 text-sm"
                 />
               </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-text-primary">
-                Kategori *
-              </label>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="block text-xs font-semibold text-text-primary">
+                  Kategori *
+                </label>
+                {onOpenCategoryManager && (
+                  <button
+                    type="button"
+                    onClick={onOpenCategoryManager}
+                    className="text-[11px] font-semibold text-brand-orange hover:underline"
+                  >
+                    + Kelola Kategori
+                  </button>
+                )}
+              </div>
               {categories.length === 0 ? (
                 <div className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger">
                   Belum ada kategori. Tutup modal ini dan buat kategori terlebih dahulu.
@@ -362,7 +380,9 @@ export function ProductFormModal({
                   type="number"
                   min={0}
                   step={1}
-                  value={costPrice}
+                  value={costPrice === 0 ? '' : costPrice}
+                  placeholder="0"
+                  onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => setCostPrice(Math.max(0, parseInt(e.target.value || '0', 10)))}
                   className="input-ranum w-full bg-card px-3 py-2 text-sm tabular-nums"
                 />
@@ -377,7 +397,9 @@ export function ProductFormModal({
                     type="number"
                     min={0}
                     step={1}
-                    value={marginValue}
+                    value={marginValue === 0 ? '' : marginValue}
+                    placeholder="0"
+                    onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) =>
                       setMarginValue(Math.max(0, parseInt(e.target.value || '0', 10)))
                     }
@@ -399,7 +421,9 @@ export function ProductFormModal({
                     type="number"
                     min={0}
                     step={1}
-                    value={manualSellPrice}
+                    value={manualSellPrice === 0 ? '' : manualSellPrice}
+                    placeholder="0"
+                    onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) =>
                       setManualSellPrice(Math.max(0, parseInt(e.target.value || '0', 10)))
                     }
@@ -463,7 +487,9 @@ export function ProductFormModal({
                         type="number"
                         min={0}
                         step={1}
-                        value={stock}
+                        value={stock === 0 ? '' : stock}
+                        placeholder="0"
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) =>
                           setStock(Math.max(0, parseInt(e.target.value || '0', 10)))
                         }
@@ -479,7 +505,9 @@ export function ProductFormModal({
                       type="number"
                       min={0}
                       step={1}
-                      value={minStock}
+                      value={minStock === 0 ? '' : minStock}
+                      placeholder="0"
+                      onFocus={(e) => e.currentTarget.select()}
                       onChange={(e) =>
                         setMinStock(Math.max(0, parseInt(e.target.value || '0', 10)))
                       }

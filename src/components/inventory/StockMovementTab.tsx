@@ -6,14 +6,17 @@ import {
   Boxes,
   ClipboardCheck,
   Download,
+  RotateCcw,
   Wallet
 } from 'lucide-react';
 import type {
   OwnerProduct,
+  ProductSupplierComparison,
   StockDirection,
   StockLogItem,
   StockMovementInput,
-  StockSummary
+  StockSummary,
+  Supplier
 } from '@/types/pos';
 import { formatDateTimeId, formatRupiah } from '@/lib/format';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
@@ -23,18 +26,23 @@ import { StockMovementModal, type MovementModalMode } from './StockMovementModal
 interface StockMovementTabProps {
   products: OwnerProduct[];
   onStockChanged: () => Promise<void>;
+  onOpenSuppliers?: () => void;
 }
 
 const REASON_LABELS: Record<string, string> = {
   SALE: 'Penjualan Kasir',
-  VOID_RETURN: 'Pengembalian Void',
+  VOID_RETURN: 'Pengembalian Batal',
   RESTOCK: 'Restok Masuk',
   INTERNAL_USE: 'Pakai Sendiri',
   DAMAGED_LOST: 'Rusak / Hilang',
   ADJUSTMENT: 'Opname Stok'
 };
 
-export function StockMovementTab({ products, onStockChanged }: StockMovementTabProps) {
+export function StockMovementTab({
+  products,
+  onStockChanged,
+  onOpenSuppliers
+}: StockMovementTabProps) {
   const showToast = useToastStore((s) => s.showToast);
 
   const [summary, setSummary] = useState<StockSummary>({
@@ -43,10 +51,13 @@ export function StockMovementTab({ products, onStockChanged }: StockMovementTabP
     totalInventoryAssetValue: 0
   });
   const [logs, setLogs] = useState<StockLogItem[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [comparisons, setComparisons] = useState<ProductSupplierComparison[]>([]);
   const [loading, setLoading] = useState(false);
 
   // Filter Kartu Stok
   const [filterProductId, setFilterProductId] = useState<string>('ALL');
+  const [filterSupplierId, setFilterSupplierId] = useState<string>('ALL');
   const [filterDirection, setFilterDirection] = useState<StockDirection | 'ALL'>('ALL');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -60,23 +71,28 @@ export function StockMovementTab({ products, onStockChanged }: StockMovementTabP
     setLoading(true);
     try {
       const api = getPosApi();
-      const [sumRes, logsRes] = await Promise.all([
+      const [sumRes, logsRes, supRes, compRes] = await Promise.all([
         api.getStockSummary(),
         api.listStockLogs({
           productId: filterProductId === 'ALL' ? null : Number(filterProductId),
+          supplierId: filterSupplierId === 'ALL' ? null : Number(filterSupplierId),
           direction: filterDirection,
           startDate: startDate || undefined,
           endDate: endDate || undefined
-        })
+        }),
+        api.listSuppliers(),
+        api.getProductSupplierComparison()
       ]);
       setSummary(unwrapResult(sumRes));
       setLogs(unwrapResult(logsRes));
+      setSuppliers(unwrapResult(supRes));
+      setComparisons(unwrapResult(compRes));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memuat Kartu Stok.', 'error');
     } finally {
       setLoading(false);
     }
-  }, [filterProductId, filterDirection, startDate, endDate, showToast]);
+  }, [filterProductId, filterSupplierId, filterDirection, startDate, endDate, showToast]);
 
   useEffect(() => {
     void loadData();
@@ -101,6 +117,7 @@ export function StockMovementTab({ products, onStockChanged }: StockMovementTabP
       const result = unwrapResult(
         await getPosApi().exportStockLogsCsv({
           productId: filterProductId === 'ALL' ? null : Number(filterProductId),
+          supplierId: filterSupplierId === 'ALL' ? null : Number(filterSupplierId),
           direction: filterDirection,
           startDate: startDate || undefined,
           endDate: endDate || undefined
@@ -123,7 +140,7 @@ export function StockMovementTab({ products, onStockChanged }: StockMovementTabP
             <Boxes className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-xs font-medium text-text-muted">Total SKU ATK Aktif</p>
+            <p className="text-xs font-medium text-text-muted">Produk Lacak Stok</p>
             <p className="text-xl font-bold text-brand-navy tabular-nums">
               {summary.totalTrackedProducts}
             </p>
@@ -202,45 +219,109 @@ export function StockMovementTab({ products, onStockChanged }: StockMovementTabP
           </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 border-t border-border-soft pt-3 sm:grid-cols-2 lg:grid-cols-4">
-          <select
-            value={filterProductId}
-            onChange={(e) => setFilterProductId(e.target.value)}
-            className="input-ranum px-3 py-2 text-xs"
-          >
-            <option value="ALL">Semua Produk ATK</option>
-            {trackedProducts.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-end gap-2.5 border-t border-border-soft pt-3">
+          <div className="min-w-[155px] flex-1">
+            <label className="mb-1 block text-[11px] font-semibold text-text-muted">Produk</label>
+            <select
+              value={filterProductId}
+              onChange={(e) => setFilterProductId(e.target.value)}
+              className="input-ranum w-full px-3 py-2 text-xs"
+            >
+              <option value="ALL">Semua Produk</option>
+              {trackedProducts.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
-          <select
-            value={filterDirection}
-            onChange={(e) => setFilterDirection(e.target.value as StockDirection | 'ALL')}
-            className="input-ranum px-3 py-2 text-xs"
-          >
-            <option value="ALL">Semua Arah Mutasi</option>
-            <option value="IN">Stok Masuk</option>
-            <option value="OUT">Stok Keluar</option>
-            <option value="ADJUST">Opname / Penyesuaian</option>
-          </select>
+          <div className="min-w-[150px] flex-1">
+            <label className="mb-1 block text-[11px] font-semibold text-text-muted">Supplier</label>
+            <select
+              value={filterSupplierId}
+              onChange={(e) => setFilterSupplierId(e.target.value)}
+              className="input-ranum w-full px-3 py-2 text-xs"
+            >
+              <option value="ALL">Semua Supplier</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            className="input-ranum px-3 py-2 text-xs"
-            aria-label="Tanggal mulai"
-          />
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            className="input-ranum px-3 py-2 text-xs"
-            aria-label="Tanggal akhir"
-          />
+          <div className="min-w-[150px] flex-1">
+            <label className="mb-1 block text-[11px] font-semibold text-text-muted">
+              Arah Mutasi
+            </label>
+            <select
+              value={filterDirection}
+              onChange={(e) => setFilterDirection(e.target.value as StockDirection | 'ALL')}
+              className="input-ranum w-full px-3 py-2 text-xs"
+            >
+              <option value="ALL">Semua Arah</option>
+              <option value="IN">Stok Masuk</option>
+              <option value="OUT">Stok Keluar</option>
+              <option value="ADJUST">Opname / Penyesuaian</option>
+            </select>
+          </div>
+
+          <div className="min-w-[140px] flex-1">
+            <label className="mb-1 block text-[11px] font-semibold text-text-muted">
+              Dari Tanggal
+            </label>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => {
+                const v = e.target.value;
+                setStartDate(v);
+                if (v && endDate && v > endDate) setEndDate(v);
+              }}
+              className="input-ranum w-full px-3 py-2 text-xs"
+              aria-label="Tanggal mulai"
+            />
+          </div>
+
+          <div className="min-w-[140px] flex-1">
+            <label className="mb-1 block text-[11px] font-semibold text-text-muted">
+              Sampai Tanggal
+            </label>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => {
+                const v = e.target.value;
+                setEndDate(v);
+                if (v && startDate && v < startDate) setStartDate(v);
+              }}
+              className="input-ranum w-full px-3 py-2 text-xs"
+              aria-label="Tanggal akhir"
+            />
+          </div>
+
+          {(filterProductId !== 'ALL' ||
+            filterSupplierId !== 'ALL' ||
+            filterDirection !== 'ALL' ||
+            startDate ||
+            endDate) && (
+            <button
+              type="button"
+              onClick={() => {
+                setFilterProductId('ALL');
+                setFilterSupplierId('ALL');
+                setFilterDirection('ALL');
+                setStartDate('');
+                setEndDate('');
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-border-soft bg-card px-2.5 py-2 text-xs font-semibold text-text-muted hover:bg-subtle hover:text-text-primary"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -256,6 +337,7 @@ export function StockMovementTab({ products, onStockChanged }: StockMovementTabP
                 <th className="px-4 py-3 text-right">Sebelum</th>
                 <th className="px-4 py-3 text-right">Perubahan</th>
                 <th className="px-4 py-3 text-right">Sesudah</th>
+                <th className="px-4 py-3">Supplier</th>
                 <th className="px-4 py-3">Petugas</th>
                 <th className="px-4 py-3">Catatan</th>
               </tr>
@@ -302,6 +384,15 @@ export function StockMovementTab({ products, onStockChanged }: StockMovementTabP
                   <td className="whitespace-nowrap px-4 py-3 text-right text-xs font-bold text-brand-navy tabular-nums">
                     {log.stock_after}
                   </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-xs">
+                    {log.supplier_name ? (
+                      <span className="inline-block rounded-md bg-brand-orange/15 px-2 py-0.5 font-semibold text-brand-orange">
+                        {log.supplier_name}
+                      </span>
+                    ) : (
+                      <span className="text-text-muted">-</span>
+                    )}
+                  </td>
                   <td className="whitespace-nowrap px-4 py-3 text-xs text-text-primary">
                     {log.user_name}
                   </td>
@@ -310,9 +401,16 @@ export function StockMovementTab({ products, onStockChanged }: StockMovementTabP
                   </td>
                 </tr>
               ))}
+              {loading && logs.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-4 py-8 text-center text-sm text-text-muted">
+                    Memuat riwayat kartu stok...
+                  </td>
+                </tr>
+              )}
               {!loading && logs.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-sm text-text-muted">
+                  <td colSpan={9} className="px-4 py-8 text-center text-sm text-text-muted">
                     Belum ada riwayat mutasi stok sesuai filter yang dipilih.
                   </td>
                 </tr>
@@ -326,7 +424,17 @@ export function StockMovementTab({ products, onStockChanged }: StockMovementTabP
         isOpen={modalMode !== null}
         mode={modalMode ?? 'RESTOCK'}
         trackedProducts={trackedProducts}
+        suppliers={suppliers}
+        comparisons={comparisons}
         onClose={() => setModalMode(null)}
+        onJumpToSuppliers={
+          onOpenSuppliers
+            ? () => {
+                setModalMode(null);
+                onOpenSuppliers();
+              }
+            : undefined
+        }
         onSubmit={handleRecordMovement}
       />
     </div>

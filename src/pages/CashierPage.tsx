@@ -6,7 +6,7 @@ import type {
   PublicProduct,
   TransactionDetail
 } from '@/types/pos';
-import { calculateCartTotals } from '@/lib/calculations';
+import { calculateCartTotals, calculateVoucherDiscount } from '@/lib/calculations';
 import { formatRupiah } from '@/lib/format';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
 import { playScanBeep } from '@/lib/sound';
@@ -29,7 +29,9 @@ export function CashierPage() {
   const showToast = useToastStore((s) => s.showToast);
 
   const items = useCartStore((s) => s.items);
+  const discountMode = useCartStore((s) => s.discountMode);
   const discountAmount = useCartStore((s) => s.discountAmount);
+  const appliedVoucher = useCartStore((s) => s.appliedVoucher);
   const addCatalogProduct = useCartStore((s) => s.addCatalogProduct);
   const addPpobItem = useCartStore((s) => s.addPpobItem);
   const addCustomItem = useCartStore((s) => s.addCustomItem);
@@ -38,6 +40,7 @@ export function CashierPage() {
 
   const [products, setProducts] = useState<Array<PublicProduct | OwnerProduct>>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [activeCategory, setActiveCategory] = useState<number | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -69,6 +72,8 @@ export function CashierPage() {
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memuat katalog kasir.', 'error');
+    } finally {
+      setLoadingCatalog(false);
     }
   }, [showToast]);
 
@@ -122,23 +127,64 @@ export function CashierPage() {
     }
   });
 
+  const canGiveDiscount = currentUser?.role === 'OWNER' || allowCashierDiscount;
+  const activeDiscountMode = canGiveDiscount ? discountMode : 'VOUCHER';
+  const cartLineInputs = items.map((i) => ({
+    itemType: i.itemType,
+    qty: i.qty,
+    unitCost: 0,
+    unitPrice: i.unitPrice,
+    adminFee: i.adminFee
+  }));
+  const preTotals = calculateCartTotals(cartLineInputs, 0);
+  const discountableSubtotal = preTotals.discountableSubtotal;
+  const voucherMinNotMet = Boolean(
+    activeDiscountMode === 'VOUCHER' &&
+      appliedVoucher &&
+      appliedVoucher.min_purchase > 0 &&
+      discountableSubtotal < appliedVoucher.min_purchase
+  );
+  const effectiveDiscount =
+    activeDiscountMode === 'VOUCHER'
+      ? appliedVoucher && !voucherMinNotMet
+        ? calculateVoucherDiscount(discountableSubtotal, appliedVoucher)
+        : 0
+      : canGiveDiscount
+        ? discountAmount
+        : 0;
+  const cartTotals = calculateCartTotals(cartLineInputs, effectiveDiscount);
+
+  const handleOpenPayment = useCallback(() => {
+    if (voucherMinNotMet && appliedVoucher) {
+      showToast(
+        `Voucher "${appliedVoucher.code}" memerlukan minimal belanja ${formatRupiah(
+          appliedVoucher.min_purchase
+        )} (di luar pokok tagihan pembayaran online).`,
+        'warning'
+      );
+      return;
+    }
+    setIsPaymentModalOpen(true);
+  }, [voucherMinNotMet, appliedVoucher, showToast]);
+
   // Pintasan Keyboard Kasir: F1 fokus pencarian, F2 buka modal pembayaran
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (anyModalOpen || document.querySelector('[role="dialog"]')) return;
       if (e.key === 'F1') {
         e.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
       } else if (e.key === 'F2') {
         e.preventDefault();
-        if (!anyModalOpen && !document.querySelector('[role="dialog"]') && items.length > 0) {
-          setIsPaymentModalOpen(true);
+        if (items.length > 0) {
+          handleOpenPayment();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [anyModalOpen, items.length]);
+  }, [anyModalOpen, items.length, handleOpenPayment]);
 
   const handleToggleScanner = async () => {
     try {
@@ -156,18 +202,6 @@ export function CashierPage() {
       showToast(err instanceof Error ? err.message : 'Gagal mengubah mode scanner.', 'error');
     }
   };
-
-  const canGiveDiscount = currentUser?.role === 'OWNER' || allowCashierDiscount;
-  const cartTotals = calculateCartTotals(
-    items.map((i) => ({
-      itemType: i.itemType,
-      qty: i.qty,
-      unitCost: 0,
-      unitPrice: i.unitPrice,
-      adminFee: i.adminFee
-    })),
-    canGiveDiscount ? discountAmount : 0
-  );
 
   const handleCompleteCheckout = async ({
     paymentMethod,
@@ -195,7 +229,11 @@ export function CashierPage() {
             itemNote: i.itemNote || null
           })),
           paymentMethod,
-          discountAmount: canGiveDiscount ? discountAmount : 0,
+          discountAmount: activeDiscountMode === 'MANUAL' && canGiveDiscount ? discountAmount : 0,
+          voucherCode:
+            activeDiscountMode === 'VOUCHER' && appliedVoucher && !voucherMinNotMet
+              ? appliedVoucher.code
+              : null,
           paidAmount
         })
       );
@@ -248,6 +286,7 @@ export function CashierPage() {
         <ProductGrid
           products={filteredProducts}
           categories={categories}
+          loading={loadingCatalog}
           activeCategory={activeCategory}
           searchQuery={searchQuery}
           scannerEnabled={scannerEnabled}
@@ -265,7 +304,7 @@ export function CashierPage() {
         <CartPanel
           userRole={currentUser.role}
           allowCashierDiscount={allowCashierDiscount}
-          onOpenPayment={() => setIsPaymentModalOpen(true)}
+          onOpenPayment={handleOpenPayment}
         />
       </section>
 

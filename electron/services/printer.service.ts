@@ -31,7 +31,9 @@ export function buildReceiptHtml(tx: TransactionDetail, settings: StoreSettings)
     .map((item) => {
       const detailLine =
         item.item_type === 'PPOB'
-          ? `Tagihan ${formatRupiah(item.unit_price)} + Admin ${formatRupiah(item.admin_fee)}`
+          ? item.qty > 1
+            ? `${item.qty} x (Tagihan ${formatRupiah(item.unit_price)} + Admin ${formatRupiah(item.admin_fee)})`
+            : `Tagihan ${formatRupiah(item.unit_price)} + Admin ${formatRupiah(item.admin_fee)}`
           : `${item.qty} x ${formatRupiah(item.unit_price)}`;
 
       const noteLine = item.item_note
@@ -102,7 +104,7 @@ export function buildReceiptHtml(tx: TransactionDetail, settings: StoreSettings)
     <div class="row"><span>Tgl:</span><span>${escapeHtml(formatDateTimeId(tx.created_at))}</span></div>
     <div class="row"><span>Kasir:</span><span>${escapeHtml(tx.cashier_name)}</span></div>
   </div>
-  ${tx.status === 'VOID' ? `<div class="void-banner">*** TRANSAKSI DIBATALKAN (VOID) ***</div>` : ''}
+  ${tx.status === 'VOID' ? `<div class="void-banner">*** TRANSAKSI DIBATALKAN ***</div>` : ''}
   <div class="divider"></div>
 
   ${itemsHtml}
@@ -111,7 +113,7 @@ export function buildReceiptHtml(tx: TransactionDetail, settings: StoreSettings)
   <div class="row"><span>Subtotal</span><span class="num">${formatRupiah(tx.subtotal)}</span></div>
   ${
     tx.discount_amount > 0
-      ? `<div class="row"><span>Diskon</span><span class="num">-${formatRupiah(tx.discount_amount)}</span></div>`
+      ? `<div class="row"><span>Diskon${tx.voucher_code ? ` (${escapeHtml(tx.voucher_code)})` : ''}</span><span class="num">-${formatRupiah(tx.discount_amount)}</span></div>`
       : ''
   }
   <div class="row bold" style="font-size: 13px; margin-top: 2px;">

@@ -67,7 +67,7 @@ export function listTransactions(
   const sql = `
     SELECT
       t.id, t.invoice_number, t.user_id, t.cashier_name, t.status, t.payment_method,
-      t.subtotal, t.discount_amount, t.total_amount, t.paid_amount, t.change_amount,
+      t.subtotal, t.discount_amount, t.voucher_id, t.voucher_code, t.total_amount, t.paid_amount, t.change_amount,
       t.notes, t.void_reason, t.voided_by_name, t.created_at, t.voided_at,
       (SELECT COUNT(*) FROM transaction_items ti WHERE ti.transaction_id = t.id) AS item_count
       ${ownerCols}
@@ -98,7 +98,7 @@ export function getTransactionDetail(
     .prepare(
       `SELECT
         t.id, t.invoice_number, t.user_id, t.cashier_name, t.status, t.payment_method,
-        t.subtotal, t.discount_amount, t.total_amount, t.paid_amount, t.change_amount,
+        t.subtotal, t.discount_amount, t.voucher_id, t.voucher_code, t.total_amount, t.paid_amount, t.change_amount,
         t.notes, t.void_reason, t.voided_by_name, t.created_at, t.voided_at,
         (SELECT COUNT(*) FROM transaction_items ti WHERE ti.transaction_id = t.id) AS item_count,
         CASE WHEN date(t.created_at) = date('now', 'localtime') THEN 1 ELSE 0 END AS is_today
@@ -156,46 +156,62 @@ export function voidTransaction(
   const reason = voidReason.trim();
 
   if (reason.length < 3) {
-    throw new Error('Alasan pembatalan (Void) wajib diisi minimal 3 karakter.');
-  }
-
-  const tx = db
-    .prepare(`SELECT id, invoice_number, status, total_amount FROM transactions WHERE id = ?`)
-    .get(transactionId) as
-    | { id: number; invoice_number: string; status: string; total_amount: number }
-    | undefined;
-
-  if (!tx) {
-    throw new Error('Transaksi tidak ditemukan.');
-  }
-  if (tx.status === 'VOID') {
-    throw new Error(`Transaksi ${tx.invoice_number} sudah pernah dibatalkan (VOID).`);
+    throw new Error('Alasan pembatalan wajib diisi minimal 3 karakter.');
   }
 
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare(
-      `UPDATE transactions
-       SET status = 'VOID',
-           void_reason = ?,
-           voided_by_user_id = ?,
-           voided_by_name = ?,
-           voided_at = datetime('now', 'localtime')
-       WHERE id = ?`
-    ).run(reason, owner.id, owner.full_name, transactionId);
-
-    const txItems = db
+    const tx = db
       .prepare(
-        `SELECT ti.product_id, ti.qty, ti.unit_cost, p.track_stock, p.stock
-         FROM transaction_items ti
-         JOIN products p ON p.id = ti.product_id
-         WHERE ti.transaction_id = ? AND p.track_stock = 1`
+        `SELECT id, invoice_number, status, total_amount, voucher_id, voucher_code FROM transactions WHERE id = ?`
+      )
+      .get(transactionId) as
+      | {
+          id: number;
+          invoice_number: string;
+          status: string;
+          total_amount: number;
+          voucher_id: number | null;
+          voucher_code: string | null;
+        }
+      | undefined;
+
+    if (!tx) {
+      throw new Error('Transaksi tidak ditemukan.');
+    }
+    if (tx.status === 'VOID') {
+      throw new Error(`Transaksi ${tx.invoice_number} sudah pernah dibatalkan.`);
+    }
+
+    const updateRes = db
+      .prepare(
+        `UPDATE transactions
+         SET status = 'VOID',
+             void_reason = ?,
+             voided_by_user_id = ?,
+             voided_by_name = ?,
+             voided_at = datetime('now', 'localtime')
+         WHERE id = ? AND status = 'COMPLETED'`
+      )
+      .run(reason, owner.id, owner.full_name, transactionId);
+
+    if (updateRes.changes !== 1) {
+      throw new Error(`Transaksi ${tx.invoice_number} sudah pernah dibatalkan.`);
+    }
+
+    // Kembalikan stok berdasarkan catatan pemotongan aktual saat penjualan (stock_logs SALE)
+    const saleDeductions = db
+      .prepare(
+        `SELECT sl.product_id, ABS(sl.change_qty) AS qty, sl.unit_cost_snapshot AS unit_cost, p.stock
+         FROM stock_logs sl
+         JOIN products p ON p.id = sl.product_id
+         WHERE sl.reason = 'SALE' AND sl.reference_id = ?
+         ORDER BY sl.id ASC`
       )
       .all(transactionId) as Array<{
       product_id: number;
       qty: number;
       unit_cost: number;
-      track_stock: number;
       stock: number;
     }>;
 
@@ -210,7 +226,7 @@ export function voidTransaction(
     );
 
     const runningStock = new Map<number, number>();
-    for (const item of txItems) {
+    for (const item of saleDeductions) {
       const before = runningStock.has(item.product_id)
         ? runningStock.get(item.product_id)!
         : item.stock;
@@ -227,8 +243,16 @@ export function voidTransaction(
         after,
         item.unit_cost,
         transactionId,
-        `Pengembalian Void ${tx.invoice_number}: ${reason}`
+        `Pengembalian Batal ${tx.invoice_number}: ${reason}`
       );
+    }
+
+    if (tx.voucher_id !== null) {
+      db.prepare(
+        `UPDATE vouchers
+         SET used_count = MAX(0, used_count - 1), updated_at = datetime('now', 'localtime')
+         WHERE id = ?`
+      ).run(tx.voucher_id);
     }
 
     logActivity(db, {
@@ -242,7 +266,7 @@ export function voidTransaction(
       metadata: {
         invoiceNumber: tx.invoice_number,
         voidReason: reason,
-        restoredProductCount: txItems.length
+        restoredProductCount: saleDeductions.length
       }
     });
 

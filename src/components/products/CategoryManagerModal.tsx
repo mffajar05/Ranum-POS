@@ -155,7 +155,11 @@ export function CategoryManagerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4"
+    >
       <div className="card-ranum flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border-soft px-6 py-4">
@@ -222,7 +226,7 @@ export function CategoryManagerModal({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-text-primary">
-                Tipe Item Default *
+                Tipe Item Bawaan *
               </label>
               <select
                 value={defaultItemType}
@@ -240,7 +244,7 @@ export function CategoryManagerModal({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-text-primary">
-                  Mode Margin Default
+                  Mode Margin Bawaan
                 </label>
                 <select
                   value={defaultMarginType}
@@ -269,7 +273,9 @@ export function CategoryManagerModal({
                   min={0}
                   step={1}
                   disabled={defaultMarginType === 'MANUAL'}
-                  value={defaultMarginValue}
+                  value={defaultMarginValue === 0 ? '' : defaultMarginValue}
+                  placeholder="0"
+                  onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) =>
                     setDefaultMarginValue(Math.max(0, parseInt(e.target.value || '0', 10)))
                   }
@@ -286,7 +292,9 @@ export function CategoryManagerModal({
                 type="number"
                 min={0}
                 step={1}
-                value={sortOrder}
+                value={sortOrder === 0 ? '' : sortOrder}
+                placeholder="1"
+                onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => setSortOrder(Math.max(0, parseInt(e.target.value || '0', 10)))}
                 className="input-ranum w-full bg-card px-3 py-2 text-sm tabular-nums"
               />
@@ -407,7 +415,7 @@ export function CategoryManagerModal({
                       : `${editing.name} → ${pendingUpdate.name}`
                 },
                 {
-                  label: 'Tipe Item Default',
+                  label: 'Tipe Item Bawaan',
                   value: ITEM_TYPE_LABEL_MAP[pendingUpdate.defaultItemType]
                 },
                 {
@@ -434,7 +442,7 @@ export function CategoryManagerModal({
             ? [
                 { label: 'Nama Kategori', value: deleteTarget.name },
                 {
-                  label: 'Tipe Default',
+                  label: 'Tipe Bawaan',
                   value: ITEM_TYPE_LABEL_MAP[deleteTarget.default_item_type]
                 }
               ]

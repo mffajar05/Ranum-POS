@@ -11,6 +11,7 @@ import {
   Save,
   ShieldCheck,
   Store,
+  Ticket,
   Upload,
   UserPlus,
   Users,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { PriceRoundingStep, SystemPrinterInfo, UserPublic } from '@/types/pos';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
+import { VoucherManagerTab } from '@/components/settings/VoucherManagerTab';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -25,7 +27,7 @@ import { useCartStore } from '@/store/useCartStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { useToastStore } from '@/store/useToastStore';
 
-type SettingsSubTab = 'store' | 'policy' | 'users' | 'backup';
+type SettingsSubTab = 'store' | 'policy' | 'vouchers' | 'users' | 'backup';
 
 export function SettingsPage() {
   const navigate = useNavigate();
@@ -61,13 +63,16 @@ export function SettingsPage() {
   const [barcodeBeepEnabled, setBarcodeBeepEnabled] = useState(
     settings?.barcode_beep_enabled !== 0
   );
+  const [allowRememberLogin, setAllowRememberLogin] = useState(
+    settings?.allow_remember_login !== 0
+  );
 
   const [printers, setPrinters] = useState<SystemPrinterInfo[]>([]);
   const [savingSettings, setSavingSettings] = useState(false);
   const [testingPrint, setTestingPrint] = useState(false);
 
   // Dialog konfirmasi perubahan pengaturan & akun
-  const [confirmSaveSettingsOpen, setConfirmSaveSettingsOpen] = useState(false);
+  const [saveScope, setSaveScope] = useState<'store' | 'policy' | null>(null);
   const [toggleUserTarget, setToggleUserTarget] = useState<UserPublic | null>(null);
   const [togglingUser, setTogglingUser] = useState(false);
 
@@ -105,6 +110,7 @@ export function SettingsPage() {
     setAllowCashierDiscount(settings.allow_cashier_discount === 1);
     setBarcodeScannerEnabled(settings.barcode_scanner_enabled === 1);
     setBarcodeBeepEnabled(settings.barcode_beep_enabled !== 0);
+    setAllowRememberLogin(settings.allow_remember_login !== 0);
   }, [settings]);
 
   const loadAll = useCallback(async () => {
@@ -127,7 +133,40 @@ export function SettingsPage() {
     void loadAll();
   }, [loadAll]);
 
+  useEffect(() => {
+    if (!resetTarget && !resetModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (resetTarget && !resettingPassword) {
+        e.preventDefault();
+        setResetTarget(null);
+      } else if (resetModalOpen && !resettingApp) {
+        e.preventDefault();
+        setResetModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [resetTarget, resettingPassword, resetModalOpen, resettingApp]);
+
+  const hasUnsavedStoreChanges = Boolean(
+    settings &&
+      (storeName !== settings.store_name ||
+        storeAddress !== settings.store_address ||
+        storePhone !== settings.store_phone ||
+        receiptFooter !== settings.receipt_footer ||
+        paperWidth !== settings.paper_width ||
+        printerName !== settings.printer_name)
+  );
+
   const handleTestPrint = async () => {
+    if (hasUnsavedStoreChanges) {
+      showToast(
+        'Simpan perubahan Profil & Printer terlebih dahulu agar Tes Cetak menggunakan pengaturan terbaru.',
+        'warning'
+      );
+      return;
+    }
     setTestingPrint(true);
     try {
       const res = unwrapResult(await getPosApi().printTestReceipt());
@@ -144,24 +183,46 @@ export function SettingsPage() {
   };
 
   const handleConfirmSaveSettings = async () => {
+    if (!saveScope) return;
     setSavingSettings(true);
     try {
-      const updated = unwrapResult(
-        await getPosApi().updateStoreSettings({
-          store_name: storeName,
-          store_address: storeAddress,
-          store_phone: storePhone,
-          receipt_footer: receiptFooter,
-          paper_width: paperWidth,
-          printer_name: printerName,
-          price_rounding_step: roundingStep,
-          allow_cashier_discount: allowCashierDiscount,
-          barcode_scanner_enabled: barcodeScannerEnabled,
-          barcode_beep_enabled: barcodeBeepEnabled
-        })
-      );
+      const base = settings;
+      const payload =
+        saveScope === 'store'
+          ? {
+              store_name: storeName,
+              store_address: storeAddress,
+              store_phone: storePhone,
+              receipt_footer: receiptFooter,
+              paper_width: paperWidth,
+              printer_name: printerName,
+              price_rounding_step: base?.price_rounding_step ?? roundingStep,
+              allow_cashier_discount:
+                base !== null ? base.allow_cashier_discount === 1 : allowCashierDiscount,
+              barcode_scanner_enabled:
+                base !== null ? base.barcode_scanner_enabled === 1 : barcodeScannerEnabled,
+              barcode_beep_enabled:
+                base !== null ? base.barcode_beep_enabled !== 0 : barcodeBeepEnabled,
+              allow_remember_login:
+                base !== null ? base.allow_remember_login !== 0 : allowRememberLogin
+            }
+          : {
+              store_name: base?.store_name ?? storeName,
+              store_address: base?.store_address ?? storeAddress,
+              store_phone: base?.store_phone ?? storePhone,
+              receipt_footer: base?.receipt_footer ?? receiptFooter,
+              paper_width: base?.paper_width ?? paperWidth,
+              printer_name: base?.printer_name ?? printerName,
+              price_rounding_step: roundingStep,
+              allow_cashier_discount: allowCashierDiscount,
+              barcode_scanner_enabled: barcodeScannerEnabled,
+              barcode_beep_enabled: barcodeBeepEnabled,
+              allow_remember_login: allowRememberLogin
+            };
+
+      const updated = unwrapResult(await getPosApi().updateStoreSettings(payload));
       setSettings(updated);
-      setConfirmSaveSettingsOpen(false);
+      setSaveScope(null);
       await refreshBootstrap();
       showToast('Pengaturan toko berhasil disimpan.', 'success');
     } catch (err) {
@@ -306,8 +367,8 @@ export function SettingsPage() {
       <div>
         <h2 className="text-xl font-bold text-brand-navy">Pengaturan</h2>
         <p className="text-sm text-text-muted">
-          Khusus Pemilik Toko — kelola profil toko, printer struk, kebijakan kasir, pembulatan harga,
-          scanner, akun pengguna, dan backup/restore database lokal.
+          Khusus Pemilik Toko — kelola profil toko, printer struk, kebijakan kasir, voucher diskon,
+          akun pengguna, serta cadangkan &amp; pulihkan data lokal.
         </p>
       </div>
 
@@ -317,8 +378,9 @@ export function SettingsPage() {
           [
             { key: 'store', label: 'Profil & Printer', icon: Store },
             { key: 'policy', label: 'Kebijakan & Scanner', icon: ShieldCheck },
+            { key: 'vouchers', label: 'Diskon & Voucher', icon: Ticket },
             { key: 'users', label: 'Akun Pengguna', icon: Users },
-            { key: 'backup', label: 'Backup & Restore', icon: Database }
+            { key: 'backup', label: 'Cadangkan & Pulihkan', icon: Database }
           ] as const
         ).map(({ key, label, icon: Icon }) => (
           <button
@@ -342,7 +404,7 @@ export function SettingsPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            setConfirmSaveSettingsOpen(true);
+            setSaveScope('store');
           }}
           className="card-ranum max-w-2xl space-y-4 p-6"
         >
@@ -367,7 +429,7 @@ export function SettingsPage() {
 
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-semibold text-text-primary">
-                Alamat Toko (Tampil di Header Struk)
+                Alamat Toko (Tampil di Bagian Atas Struk)
               </label>
               <input
                 type="text"
@@ -415,7 +477,7 @@ export function SettingsPage() {
 
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-semibold text-text-primary">
-                Printer Default Windows (Kosongkan untuk tampilkan dialog cetak)
+                Printer Bawaan Windows (Kosongkan untuk tampilkan pilihan saat cetak)
               </label>
               <select
                 value={printerName}
@@ -425,7 +487,7 @@ export function SettingsPage() {
                 <option value="">-- Tampilkan Dialog Pilih Printer Windows --</option>
                 {printers.map((p) => (
                   <option key={p.name} value={p.name}>
-                    {p.displayName} {p.isDefault ? '(Default Windows)' : ''}
+                    {p.displayName} {p.isDefault ? '(Utama Windows)' : ''}
                   </option>
                 ))}
               </select>
@@ -433,7 +495,7 @@ export function SettingsPage() {
 
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-semibold text-text-primary">
-                Pesan Penutup Struk (Footer)
+                Pesan Penutup di Bawah Struk
               </label>
               <input
                 type="text"
@@ -487,7 +549,7 @@ export function SettingsPage() {
             <div className="text-xs">
               <p className="font-bold text-text-primary">Izinkan Kasir Memberi Diskon Transaksi</p>
               <p className="mt-0.5 text-text-muted">
-                Default nonaktif. Jika dimatikan, hanya Pemilik Toko yang dapat mengisi diskon di kasir.
+                Bawaan nonaktif. Jika dimatikan, hanya Pemilik Toko yang dapat mengisi potongan harga langsung di kasir (voucher resmi tetap bisa dipakai).
               </p>
             </div>
           </label>
@@ -517,16 +579,35 @@ export function SettingsPage() {
           <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border-soft bg-subtle/50 p-3.5">
             <input
               type="checkbox"
+              checked={allowRememberLogin}
+              onChange={(e) => setAllowRememberLogin(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-brand-orange"
+            />
+            <div className="text-xs">
+              <p className="font-bold text-text-primary">
+                Izinkan Fitur &ldquo;Tetap Masuk&rdquo;
+              </p>
+              <p className="mt-0.5 text-text-muted">
+                Jika aktif, pengguna tidak perlu memasukkan password ulang saat menutup &amp;
+                membuka aplikasi selama belum klik Keluar. Matikan jika komputer dipakai bergantian
+                dan selalu wajib login.
+              </p>
+            </div>
+          </label>
+
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border-soft bg-subtle/50 p-3.5">
+            <input
+              type="checkbox"
               checked={barcodeScannerEnabled}
               onChange={(e) => setBarcodeScannerEnabled(e.target.checked)}
               className="mt-0.5 h-4 w-4 accent-brand-orange"
             />
             <div className="text-xs">
               <p className="font-bold text-text-primary">
-                Aktifkan Scanner Barcode (USB / Bluetooth HID)
+                Aktifkan Pemindai Barcode (USB / Bluetooth)
               </p>
               <p className="mt-0.5 text-text-muted">
-                Default nonaktif (Mode Manual). Dapat juga di-toggle langsung dari layar Kasir.
+                Bawaan nonaktif (Mode Manual). Dapat juga dinyalakan atau dimatikan langsung dari layar Kasir.
               </p>
             </div>
           </label>
@@ -539,9 +620,9 @@ export function SettingsPage() {
               className="mt-0.5 h-4 w-4 accent-brand-orange"
             />
             <div className="text-xs">
-              <p className="font-bold text-text-primary">Bunyi Beep Saat Scan Berhasil</p>
+              <p className="font-bold text-text-primary">Bunyi Beep Saat Barcode Terbaca</p>
               <p className="mt-0.5 text-text-muted">
-                Menggunakan Web Audio API lokal (100% offline tanpa file audio eksternal).
+                Memberi tanda suara otomatis saat kode barang berhasil dipindai (berjalan 100% offline).
               </p>
             </div>
           </label>
@@ -550,7 +631,7 @@ export function SettingsPage() {
             <button
               type="button"
               disabled={savingSettings}
-              onClick={() => setConfirmSaveSettingsOpen(true)}
+              onClick={() => setSaveScope('policy')}
               className="btn-primary inline-flex items-center gap-2 px-5 py-2.5 text-sm"
             >
               <Save className="h-4 w-4" />
@@ -560,7 +641,10 @@ export function SettingsPage() {
         </div>
       )}
 
-      {/* TAB 3: Manajemen Akun Pengguna */}
+      {/* TAB 3: Diskon & Voucher */}
+      {subTab === 'vouchers' && <VoucherManagerTab />}
+
+      {/* TAB 4: Manajemen Akun Pengguna */}
       {subTab === 'users' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <div className="card-ranum h-fit p-5 lg:col-span-5">
@@ -684,18 +768,18 @@ export function SettingsPage() {
         </div>
       )}
 
-      {/* TAB 4: Backup & Restore Database Lokal */}
+      {/* TAB 5: Cadangkan & Pulihkan Data Lokal */}
       {subTab === 'backup' && (
         <div className="max-w-2xl space-y-4">
           <div className="card-ranum flex items-start gap-3 p-5">
             <Database className="mt-0.5 h-5 w-5 shrink-0 text-accent-teal" />
             <div className="min-w-0 text-xs">
-              <p className="text-sm font-bold text-brand-navy">Lokasi Database SQLite Aktif (WAL)</p>
+              <p className="text-sm font-bold text-brand-navy">Lokasi Penyimpanan Data Lokal</p>
               <p className="mt-1 break-all font-mono text-text-muted">{bootstrap?.dbPath || '-'}</p>
               <p className="mt-2 text-text-muted">
-                Seluruh data katalog, stok, transaksi, pengeluaran, akun, dan log audit tersimpan
-                dalam 1 file SQLite lokal ini. Untuk memindahkan data ke laptop Windows baru, cukup
-                lakukan <strong>Backup Database</strong> lalu <strong>Restore Database</strong> di
+                Seluruh data katalog, stok, transaksi, pengeluaran, akun, dan catatan aktivitas
+                tersimpan aman di perangkat ini. Untuk memindahkan data ke laptop Windows baru,
+                cukup lakukan <strong>Cadangkan Data</strong> lalu <strong>Pulihkan Data</strong> di
                 laptop tujuan.
               </p>
             </div>
@@ -704,10 +788,10 @@ export function SettingsPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="card-ranum flex flex-col justify-between p-5">
               <div>
-                <h4 className="text-base font-bold text-brand-navy">Backup Database</h4>
+                <h4 className="text-base font-bold text-brand-navy">Cadangkan Data</h4>
                 <p className="mt-1 text-xs text-text-muted">
-                  Menyalin seluruh data toko secara aman (atomik) ke file{' '}
-                  <code>backup_ranum_pos_YYYYMMDD_HHmm.db</code> di folder atau flashdisk pilihan Anda.
+                  Menyimpan salinan seluruh data toko ke file cadangan (<code>.db</code>) di folder
+                  atau flashdisk pilihan Anda.
                 </p>
               </div>
               <button
@@ -717,16 +801,16 @@ export function SettingsPage() {
                 className="btn-primary mt-4 inline-flex w-full items-center justify-center gap-2 py-2.5 text-sm"
               >
                 <Download className="h-4 w-4" />
-                <span>{busyBackup ? 'Memproses...' : 'Backup Database (.db)'}</span>
+                <span>{busyBackup ? 'Memproses...' : 'Cadangkan Data (.db)'}</span>
               </button>
             </div>
 
             <div className="card-ranum flex flex-col justify-between p-5">
               <div>
-                <h4 className="text-base font-bold text-brand-navy">Restore Database</h4>
+                <h4 className="text-base font-bold text-brand-navy">Pulihkan Data</h4>
                 <p className="mt-1 text-xs text-text-muted">
-                  Memulihkan data toko dari file <code>.db</code> backup. Skema database akan
-                  divalidasi terlebih dahulu sebelum mengganti data aktif.
+                  Mengembalikan data toko dari file cadangan <code>.db</code>. Kelengkapan file akan
+                  diperiksa otomatis sebelum mengganti data saat ini.
                 </p>
               </div>
               <button
@@ -736,7 +820,7 @@ export function SettingsPage() {
                 className="btn-secondary mt-4 inline-flex w-full items-center justify-center gap-2 py-2.5 text-sm"
               >
                 <Upload className="h-4 w-4" />
-                <span>Restore Database (.db)</span>
+                <span>Pulihkan Data (.db)</span>
               </button>
             </div>
           </div>
@@ -778,8 +862,12 @@ export function SettingsPage() {
 
       {/* Modal Ubah / Reset Password */}
       {resetTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-          <div className="card-ranum w-full max-w-sm p-6">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+        >
+          <div className="card-ranum max-h-[90vh] w-full max-w-sm overflow-y-auto p-6">
             <div className="mb-4 flex items-center justify-between border-b border-border-soft pb-3">
               <h3 className="text-base font-bold text-brand-navy">
                 {resetTarget.id === currentUser?.id ? 'Ubah Password' : 'Reset Password Kasir'}
@@ -848,23 +936,50 @@ export function SettingsPage() {
 
       {/* Konfirmasi Simpan Pengaturan Toko / Kebijakan */}
       <ConfirmDialog
-        isOpen={confirmSaveSettingsOpen}
-        title="Simpan Perubahan Pengaturan?"
-        description="Perubahan profil toko, printer, kebijakan kasir, dan scanner akan langsung berlaku dan dicatat di Log Aktivitas."
-        details={[
-          { label: 'Nama Toko', value: storeName || '-' },
-          { label: 'Kertas Struk', value: `Thermal ${paperWidth}` },
-          { label: 'Diskon Kasir', value: allowCashierDiscount ? 'Diizinkan' : 'Terkunci' },
-          {
-            label: 'Pembulatan Harga',
-            value: roundingStep === 0 ? 'Tanpa pembulatan' : `Kelipatan Rp${roundingStep}`
-          },
-          { label: 'Scanner Barcode', value: barcodeScannerEnabled ? 'Aktif' : 'Mode Manual' }
-        ]}
+        isOpen={saveScope !== null}
+        title={
+          saveScope === 'store'
+            ? 'Simpan Profil & Printer?'
+            : 'Simpan Kebijakan & Scanner?'
+        }
+        description={
+          saveScope === 'store'
+            ? 'Perubahan identitas toko dan pengaturan printer struk akan langsung berlaku dan dicatat di Log Aktivitas.'
+            : 'Perubahan kebijakan diskon kasir, tetap masuk, pembulatan harga, dan pemindai barcode akan langsung berlaku.'
+        }
+        details={
+          saveScope === 'store'
+            ? [
+                { label: 'Nama Toko', value: storeName || '-' },
+                { label: 'Kertas Struk', value: `Thermal ${paperWidth}` },
+                {
+                  label: 'Printer',
+                  value: printerName || 'Tampilkan dialog pilih printer'
+                }
+              ]
+            : [
+                {
+                  label: 'Diskon Manual Kasir',
+                  value: allowCashierDiscount ? 'Diizinkan' : 'Terkunci'
+                },
+                {
+                  label: 'Fitur Tetap Masuk',
+                  value: allowRememberLogin ? 'Aktif' : 'Nonaktif'
+                },
+                {
+                  label: 'Pembulatan Harga',
+                  value: roundingStep === 0 ? 'Tanpa pembulatan' : `Kelipatan Rp${roundingStep}`
+                },
+                {
+                  label: 'Pemindai Barcode',
+                  value: barcodeScannerEnabled ? 'Aktif' : 'Mode Manual'
+                }
+              ]
+        }
         tone="primary"
         confirmLabel="Ya, Simpan Pengaturan"
         loading={savingSettings}
-        onCancel={() => setConfirmSaveSettingsOpen(false)}
+        onCancel={() => setSaveScope(null)}
         onConfirm={handleConfirmSaveSettings}
       />
 
@@ -900,13 +1015,13 @@ export function SettingsPage() {
         onConfirm={handleConfirmToggleUser}
       />
 
-      {/* Konfirmasi Restore Database */}
+      {/* Konfirmasi Pulihkan Database */}
       <ConfirmDialog
         isOpen={confirmRestoreModal}
-        title="Konfirmasi Restore Database"
-        description="Proses Restore akan menimpa seluruh data aktif saat ini dengan isi file backup (.db) yang Anda pilih, lalu mengarahkan Anda kembali ke layar Login. Pastikan Anda sudah membuat backup data saat ini terlebih dahulu."
+        title="Pulihkan Data dari File Cadangan?"
+        description="Proses ini akan mengganti seluruh data saat ini dengan isi file cadangan (.db) yang Anda pilih, lalu mengarahkan Anda kembali ke layar Login. Pastikan Anda sudah mencadangkan data saat ini terlebih dahulu."
         tone="danger"
-        confirmLabel="Pilih File Backup & Restore"
+        confirmLabel="Pilih File Cadangan (.db)"
         loading={busyBackup}
         onCancel={() => setConfirmRestoreModal(false)}
         onConfirm={handleRestore}
@@ -919,7 +1034,7 @@ export function SettingsPage() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="card-ranum w-full max-w-md p-6">
+          <div className="card-ranum max-h-[90vh] w-full max-w-md overflow-y-auto p-6">
             <div className="mb-4 flex items-center justify-between border-b border-border-soft pb-3">
               <div className="flex items-center gap-2 text-danger">
                 <AlertTriangle className="h-5 w-5" />

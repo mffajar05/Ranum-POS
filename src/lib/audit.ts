@@ -4,15 +4,15 @@ export interface AuditActionMeta {
 }
 
 const ACTION_META_MAP: Record<string, AuditActionMeta> = {
-  LOGIN: { label: 'Login', tone: 'teal' },
-  LOGOUT: { label: 'Logout', tone: 'navy' },
-  LOGIN_FAILED: { label: 'Login Gagal', tone: 'danger' },
+  LOGIN: { label: 'Masuk Akun', tone: 'teal' },
+  LOGOUT: { label: 'Keluar Akun', tone: 'navy' },
+  LOGIN_FAILED: { label: 'Gagal Masuk', tone: 'danger' },
   UNAUTHORIZED_ACCESS: { label: 'Akses Ditolak', tone: 'danger' },
   USER_CREATE: { label: 'Buat Akun', tone: 'teal' },
   USER_UPDATE: { label: 'Ubah Akun', tone: 'mustard' },
   USER_DEACTIVATE: { label: 'Nonaktifkan Akun', tone: 'danger' },
   TX_CREATE: { label: 'Transaksi Baru', tone: 'teal' },
-  TX_VOID: { label: 'Void Transaksi', tone: 'danger' },
+  TX_VOID: { label: 'Batalkan Transaksi', tone: 'danger' },
   RECEIPT_REPRINT: { label: 'Cetak Ulang Struk', tone: 'mustard' },
   PRODUCT_CREATE: { label: 'Produk Baru', tone: 'teal' },
   PRODUCT_UPDATE: { label: 'Ubah Produk', tone: 'orange' },
@@ -27,8 +27,16 @@ const ACTION_META_MAP: Record<string, AuditActionMeta> = {
   EXPENSE_CREATE: { label: 'Catat Pengeluaran', tone: 'orange' },
   EXPENSE_DELETE: { label: 'Hapus Pengeluaran', tone: 'danger' },
   SETTINGS_UPDATE: { label: 'Ubah Pengaturan', tone: 'navy' },
-  DB_BACKUP: { label: 'Backup DB', tone: 'teal' },
-  DB_RESTORE: { label: 'Restore DB', tone: 'mustard' },
+  VOUCHER_CREATE: { label: 'Buat Voucher', tone: 'teal' },
+  VOUCHER_UPDATE: { label: 'Ubah Voucher', tone: 'orange' },
+  VOUCHER_DELETE: { label: 'Hapus Voucher', tone: 'danger' },
+  SUPPLIER_CREATE: { label: 'Tambah Supplier', tone: 'teal' },
+  SUPPLIER_UPDATE: { label: 'Ubah Supplier', tone: 'orange' },
+  SUPPLIER_DELETE: { label: 'Hapus Supplier', tone: 'danger' },
+  SUPPLIER_PRICE_UPSERT: { label: 'Catat Harga Supplier', tone: 'teal' },
+  SUPPLIER_PRICE_DELETE: { label: 'Hapus Harga Supplier', tone: 'danger' },
+  DB_BACKUP: { label: 'Cadangkan Data', tone: 'teal' },
+  DB_RESTORE: { label: 'Pulihkan Data', tone: 'mustard' },
   DB_RESET: { label: 'Reset Aplikasi', tone: 'danger' }
 };
 

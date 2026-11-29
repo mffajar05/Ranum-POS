@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type {
   AuditActionType,
+  MarginType,
   StockDirection,
   StockLogFilter,
   StockLogItem,
@@ -8,9 +9,11 @@ import type {
   StockSummary,
   UserPublic
 } from '../../src/types/pos';
-import { toIntRupiah } from '../../src/lib/calculations';
+import { calculateSellPrice, toIntRupiah } from '../../src/lib/calculations';
 import { logActivity } from './audit.service';
+import { getStoreSettings } from './auth.service';
 import { requireOwner } from './rbac.service';
+import { upsertSupplierPriceInternal } from './supplier.service';
 
 export function getStockSummary(db: DatabaseSync, actor: UserPublic | null): StockSummary {
   requireOwner(actor);
@@ -51,6 +54,10 @@ export function listStockLogs(
     conditions.push('sl.product_id = ?');
     params.push(filter.productId);
   }
+  if (filter?.supplierId) {
+    conditions.push('sl.supplier_id = ?');
+    params.push(filter.supplierId);
+  }
   if (filter?.direction && filter.direction !== 'ALL') {
     conditions.push('sl.direction = ?');
     params.push(filter.direction);
@@ -72,7 +79,8 @@ export function listStockLogs(
     SELECT
       sl.id, sl.product_id, p.name AS product_name, p.sku AS product_sku, p.unit AS product_unit,
       sl.user_id, sl.user_name, sl.direction, sl.stock_before, sl.change_qty, sl.stock_after,
-      sl.unit_cost_snapshot, sl.reason, sl.reference_id, sl.note, sl.created_at
+      sl.unit_cost_snapshot, sl.reason, sl.reference_id, sl.supplier_id, sl.supplier_name,
+      sl.note, sl.created_at
     FROM stock_logs sl
     JOIN products p ON p.id = sl.product_id
     ${whereClause}
@@ -89,7 +97,8 @@ function getStockLogById(db: DatabaseSync, id: number): StockLogItem {
       `SELECT
         sl.id, sl.product_id, p.name AS product_name, p.sku AS product_sku, p.unit AS product_unit,
         sl.user_id, sl.user_name, sl.direction, sl.stock_before, sl.change_qty, sl.stock_after,
-        sl.unit_cost_snapshot, sl.reason, sl.reference_id, sl.note, sl.created_at
+        sl.unit_cost_snapshot, sl.reason, sl.reference_id, sl.supplier_id, sl.supplier_name,
+        sl.note, sl.created_at
       FROM stock_logs sl
       JOIN products p ON p.id = sl.product_id
       WHERE sl.id = ?`
@@ -103,76 +112,133 @@ export function recordStockMovement(
   input: StockMovementInput
 ): StockLogItem {
   const owner = requireOwner(actor);
-
-  const product = db
-    .prepare(
-      `SELECT id, name, unit, cost_price, track_stock, stock FROM products WHERE id = ?`
-    )
-    .get(input.productId) as
-    | { id: number; name: string; unit: string; cost_price: number; track_stock: number; stock: number }
-    | undefined;
-
-  if (!product) {
-    throw new Error('Produk tidak ditemukan.');
-  }
-  if (product.track_stock !== 1) {
-    throw new Error(`Produk "${product.name}" tidak mengaktifkan pelacakan stok.`);
-  }
-
   const note = (input.note ?? '').trim();
   const qty = toIntRupiah(input.quantity);
 
-  let direction: StockDirection;
-  let changeQty: number;
-  let stockAfter: number;
-  let actionType: AuditActionType;
-
-  if (input.reason === 'RESTOCK') {
-    if (qty <= 0) throw new Error('Jumlah stok masuk harus lebih dari 0.');
-    direction = 'IN';
-    changeQty = qty;
-    stockAfter = product.stock + qty;
-    actionType = 'STOCK_RESTOCK';
-  } else if (input.reason === 'INTERNAL_USE') {
-    if (qty <= 0) throw new Error('Jumlah stok keluar harus lebih dari 0.');
-    direction = 'OUT';
-    changeQty = -qty;
-    stockAfter = product.stock - qty;
-    actionType = 'STOCK_INTERNAL_USE';
-  } else if (input.reason === 'DAMAGED_LOST') {
-    if (qty <= 0) throw new Error('Jumlah barang rusak/hilang harus lebih dari 0.');
-    direction = 'OUT';
-    changeQty = -qty;
-    stockAfter = product.stock - qty;
-    actionType = 'STOCK_DAMAGED_LOST';
-  } else {
-    // ADJUSTMENT / Opname fisik: quantity = stok fisik aktual di rak (>= 0), alasan wajib
-    if (qty < 0) throw new Error('Stok fisik aktual tidak boleh negatif.');
-    if (note.length < 3) throw new Error('Catatan alasan opname stok wajib diisi (minimal 3 karakter).');
-    direction = 'ADJUST';
-    stockAfter = qty;
-    changeQty = stockAfter - product.stock;
-    actionType = 'STOCK_ADJUSTMENT';
-  }
-
-  const effectiveCostPrice =
-    input.reason === 'RESTOCK' && input.newCostPrice !== undefined && input.newCostPrice !== null
-      ? Math.max(0, toIntRupiah(input.newCostPrice))
-      : product.cost_price;
-
   db.exec('BEGIN IMMEDIATE');
   try {
+    const product = db
+      .prepare(
+        `SELECT id, name, unit, cost_price, margin_type, margin_value, sell_price, track_stock, stock, is_active
+         FROM products WHERE id = ?`
+      )
+      .get(input.productId) as
+      | {
+          id: number;
+          name: string;
+          unit: string;
+          cost_price: number;
+          margin_type: MarginType;
+          margin_value: number;
+          sell_price: number;
+          track_stock: number;
+          stock: number;
+          is_active: number;
+        }
+      | undefined;
+
+    if (!product) {
+      throw new Error('Produk tidak ditemukan.');
+    }
+    if (product.is_active !== 1) {
+      throw new Error(`Produk "${product.name}" sedang nonaktif.`);
+    }
+    if (product.track_stock !== 1) {
+      throw new Error(`Produk "${product.name}" tidak mengaktifkan pelacakan stok.`);
+    }
+
+    let direction: StockDirection;
+    let changeQty: number;
+    let stockAfter: number;
+    let actionType: AuditActionType;
+
+    if (input.reason === 'RESTOCK') {
+      if (qty <= 0) throw new Error('Jumlah stok masuk harus lebih dari 0.');
+      direction = 'IN';
+      changeQty = qty;
+      stockAfter = product.stock + qty;
+      actionType = 'STOCK_RESTOCK';
+    } else if (input.reason === 'INTERNAL_USE') {
+      if (qty <= 0) throw new Error('Jumlah stok keluar harus lebih dari 0.');
+      if (qty > product.stock) {
+        throw new Error(
+          `Jumlah stok keluar (${qty} ${product.unit}) melebihi sisa stok saat ini (${product.stock} ${product.unit}).`
+        );
+      }
+      direction = 'OUT';
+      changeQty = -qty;
+      stockAfter = product.stock - qty;
+      actionType = 'STOCK_INTERNAL_USE';
+    } else if (input.reason === 'DAMAGED_LOST') {
+      if (qty <= 0) throw new Error('Jumlah barang rusak/hilang harus lebih dari 0.');
+      if (qty > product.stock) {
+        throw new Error(
+          `Jumlah barang rusak/hilang (${qty} ${product.unit}) melebihi sisa stok saat ini (${product.stock} ${product.unit}).`
+        );
+      }
+      direction = 'OUT';
+      changeQty = -qty;
+      stockAfter = product.stock - qty;
+      actionType = 'STOCK_DAMAGED_LOST';
+    } else {
+      // ADJUSTMENT / Opname fisik: quantity = stok fisik aktual di rak (>= 0), alasan wajib
+      if (qty < 0) throw new Error('Stok fisik aktual tidak boleh negatif.');
+      if (note.length < 3) {
+        throw new Error('Catatan alasan opname stok wajib diisi (minimal 3 karakter).');
+      }
+      direction = 'ADJUST';
+      stockAfter = qty;
+      changeQty = stockAfter - product.stock;
+      actionType = 'STOCK_ADJUSTMENT';
+    }
+
+    const costUpdated =
+      input.reason === 'RESTOCK' && input.newCostPrice !== undefined && input.newCostPrice !== null;
+    const effectiveCostPrice = costUpdated
+      ? Math.max(0, toIntRupiah(input.newCostPrice!))
+      : product.cost_price;
+
+    // Jika harga modal diperbarui saat Restok pada produk bermargin otomatis (PERCENT / FIXED),
+    // otomatis hitung ulang harga jual agar produk tidak diam-diam terjual di bawah modal baru.
+    const settings = getStoreSettings(db);
+    const nextSellPrice = costUpdated
+      ? calculateSellPrice(
+          effectiveCostPrice,
+          product.margin_type,
+          product.margin_value,
+          settings.price_rounding_step,
+          product.sell_price
+        )
+      : product.sell_price;
+
+    let resolvedSupplierId: number | null = null;
+    let resolvedSupplierName: string | null = null;
+    if (input.reason === 'RESTOCK' && input.supplierId) {
+      const sup = db
+        .prepare(`SELECT id, name, is_active FROM suppliers WHERE id = ?`)
+        .get(input.supplierId) as { id: number; name: string; is_active: number } | undefined;
+      if (!sup) {
+        throw new Error('Supplier yang dipilih tidak ditemukan.');
+      }
+      if (sup.is_active !== 1) {
+        throw new Error(`Supplier "${sup.name}" sedang nonaktif.`);
+      }
+      resolvedSupplierId = sup.id;
+      resolvedSupplierName = sup.name;
+    }
+
     db.prepare(
       `UPDATE products
-       SET stock = ?, cost_price = ?, updated_at = datetime('now', 'localtime')
+       SET stock = ?, cost_price = ?, sell_price = ?, updated_at = datetime('now', 'localtime')
        WHERE id = ?`
-    ).run(stockAfter, effectiveCostPrice, product.id);
+    ).run(stockAfter, effectiveCostPrice, nextSellPrice, product.id);
 
     const logRes = db
       .prepare(
         `INSERT INTO stock_logs
-          (product_id, user_id, user_name, direction, stock_before, change_qty, stock_after, unit_cost_snapshot, reason, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          (product_id, user_id, user_name, direction, stock_before, change_qty, stock_after,
+           unit_cost_snapshot, reason, supplier_id, supplier_name, note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         product.id,
@@ -184,10 +250,23 @@ export function recordStockMovement(
         stockAfter,
         effectiveCostPrice,
         input.reason,
+        resolvedSupplierId,
+        resolvedSupplierName,
         note || null
       );
 
     const stockLogId = Number(logRes.lastInsertRowid);
+
+    // Otomatis catat/perbarui harga beli supplier pada tabel pembanding harga saat RESTOCK
+    if (input.reason === 'RESTOCK' && resolvedSupplierId !== null && effectiveCostPrice > 0) {
+      upsertSupplierPriceInternal(db, {
+        supplierId: resolvedSupplierId,
+        productId: product.id,
+        buyPrice: effectiveCostPrice,
+        note: note || null,
+        markRestockNow: true
+      });
+    }
 
     logActivity(db, {
       userId: owner.id,
@@ -196,13 +275,15 @@ export function recordStockMovement(
       actionType,
       entityType: 'stock',
       entityId: stockLogId,
-      summary: `Mutasi stok ${input.reason} "${product.name}": ${product.stock} → ${stockAfter} (${changeQty >= 0 ? `+${changeQty}` : changeQty} ${product.unit})`,
+      summary: `Mutasi stok ${input.reason} "${product.name}": ${product.stock} → ${stockAfter} (${changeQty >= 0 ? `+${changeQty}` : changeQty} ${product.unit})${resolvedSupplierName ? ` • Supplier: ${resolvedSupplierName}` : ''}`,
       metadata: {
         productId: product.id,
         stockBefore: product.stock,
         changeQty,
         stockAfter,
         unitCostSnapshot: effectiveCostPrice,
+        supplierId: resolvedSupplierId,
+        supplierName: resolvedSupplierName,
         note: note || null
       }
     });
@@ -212,7 +293,9 @@ export function recordStockMovement(
       const totalSpend = qty * effectiveCostPrice;
       if (totalSpend > 0) {
         const payMethod = input.expensePaymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH';
-        const expenseDesc = `Restok ${product.name} (${qty} ${product.unit})${note ? ` — ${note}` : ''}`;
+        const supplierSuffix = resolvedSupplierName ? ` — Supplier: ${resolvedSupplierName}` : '';
+        const noteSuffix = note ? ` — ${note}` : '';
+        const expenseDesc = `Restok ${product.name} (${qty} ${product.unit})${supplierSuffix}${noteSuffix}`;
         const expRes = db
           .prepare(
             `INSERT INTO expenses
@@ -261,6 +344,7 @@ export function buildStockLogsCsv(logs: StockLogItem[]): string {
     'Stok Sesudah',
     'Satuan',
     'Harga Modal Snapshot (Rp)',
+    'Supplier',
     'Petugas',
     'Catatan'
   ];
@@ -276,6 +360,7 @@ export function buildStockLogsCsv(logs: StockLogItem[]): string {
     l.stock_after,
     l.product_unit,
     l.unit_cost_snapshot,
+    l.supplier_name ?? '',
     l.user_name,
     l.note ?? ''
   ]);

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { BootstrapInfo, LoginInput, SetupOwnerInput, UserPublic } from '@/types/pos';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
+import { useCartStore } from './useCartStore';
 import { useSettingsStore } from './useSettingsStore';
 
 interface AuthState {
@@ -70,7 +71,9 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const api = getPosApi();
       const user = unwrapResult(await api.login(input));
-      set({ currentUser: user, isLoading: false });
+      const bootstrap = unwrapResult(await api.getBootstrapInfo());
+      useSettingsStore.getState().setSettings(bootstrap.storeSettings);
+      set({ currentUser: user, bootstrap, isLoading: false });
       return user;
     } catch (err) {
       set({ isLoading: false });
@@ -83,6 +86,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const api = getPosApi();
       unwrapResult(await api.logout());
+      useCartStore.getState().clearCart();
       const bootstrap = unwrapResult(await api.getBootstrapInfo());
       useSettingsStore.getState().setSettings(bootstrap.storeSettings);
       set({ currentUser: null, bootstrap, isLoading: false });

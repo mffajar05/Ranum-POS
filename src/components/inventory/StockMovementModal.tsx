@@ -1,6 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { X } from 'lucide-react';
-import type { ExpensePaymentMethod, OwnerProduct, StockMovementInput } from '@/types/pos';
+import { Sparkles, Truck, X } from 'lucide-react';
+import type {
+  ExpensePaymentMethod,
+  OwnerProduct,
+  ProductSupplierComparison,
+  StockMovementInput,
+  Supplier
+} from '@/types/pos';
 import { formatRupiah } from '@/lib/format';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
@@ -10,7 +16,10 @@ interface StockMovementModalProps {
   isOpen: boolean;
   mode: MovementModalMode;
   trackedProducts: OwnerProduct[];
+  suppliers: Supplier[];
+  comparisons: ProductSupplierComparison[];
   onClose: () => void;
+  onJumpToSuppliers?: () => void;
   onSubmit: (input: StockMovementInput) => Promise<void>;
 }
 
@@ -18,32 +27,45 @@ export function StockMovementModal({
   isOpen,
   mode,
   trackedProducts,
+  suppliers,
+  comparisons,
   onClose,
+  onJumpToSuppliers,
   onSubmit
 }: StockMovementModalProps) {
   const [productId, setProductId] = useState<number>(trackedProducts[0]?.id ?? 0);
+  const [supplierId, setSupplierId] = useState<number | ''>('');
   const [outReason, setOutReason] = useState<'INTERNAL_USE' | 'DAMAGED_LOST'>('INTERNAL_USE');
-  const [quantity, setQuantity] = useState<number>(1);
+  const [qtyInput, setQtyInput] = useState<string>('1');
   const [note, setNote] = useState('');
   const [updateCost, setUpdateCost] = useState(false);
-  const [newCostPrice, setNewCostPrice] = useState<number>(0);
+  const [costInput, setCostInput] = useState<string>('');
   const [recordAsExpense, setRecordAsExpense] = useState(false);
   const [expensePaymentMethod, setExpensePaymentMethod] = useState<ExpensePaymentMethod>('CASH');
   const [submitting, setSubmitting] = useState(false);
   const [pendingInput, setPendingInput] = useState<StockMovementInput | null>(null);
 
+  const activeSuppliers = suppliers.filter((s) => s.is_active === 1);
   const selectedProduct = trackedProducts.find((p) => p.id === productId);
+  const selectedSupplier =
+    supplierId !== '' ? activeSuppliers.find((s) => s.id === supplierId) : undefined;
+  const productComparison = comparisons.find((c) => c.product_id === productId);
+  const selectedSupplierOffer =
+    supplierId !== ''
+      ? productComparison?.offers.find((o) => o.supplier_id === supplierId)
+      : undefined;
 
   useEffect(() => {
     if (!isOpen) return;
     setPendingInput(null);
     const first = trackedProducts[0];
     setProductId(first?.id ?? 0);
+    setSupplierId('');
     setOutReason('INTERNAL_USE');
-    setQuantity(mode === 'ADJUSTMENT' ? Math.max(0, first?.stock ?? 0) : 1);
+    setQtyInput(String(mode === 'ADJUSTMENT' ? Math.max(0, first?.stock ?? 0) : 1));
     setNote('');
     setUpdateCost(false);
-    setNewCostPrice(first?.cost_price ?? 0);
+    setCostInput(first?.cost_price ? String(first.cost_price) : '');
     setRecordAsExpense(false);
     setExpensePaymentMethod('CASH');
   }, [isOpen, mode, trackedProducts]);
@@ -70,12 +92,21 @@ export function StockMovementModal({
     setProductId(id);
     const prod = trackedProducts.find((p) => p.id === id);
     if (prod) {
-      setNewCostPrice(prod.cost_price);
+      setCostInput(prod.cost_price ? String(prod.cost_price) : '');
       if (mode === 'ADJUSTMENT') {
-        setQuantity(Math.max(0, prod.stock));
+        setQtyInput(String(Math.max(0, prod.stock)));
       }
     }
   };
+
+  const parsedQty = Number.parseInt(qtyInput, 10);
+  const quantity = Number.isFinite(parsedQty)
+    ? Math.max(mode === 'ADJUSTMENT' ? 0 : 1, parsedQty)
+    : mode === 'ADJUSTMENT'
+      ? 0
+      : 1;
+  const parsedCost = Number.parseInt(costInput, 10);
+  const newCostPrice = Number.isFinite(parsedCost) && parsedCost >= 0 ? parsedCost : 0;
 
   const effectiveUnitCost = updateCost ? newCostPrice : (selectedProduct?.cost_price ?? 0);
   const estimatedExpense = mode === 'RESTOCK' ? Math.max(0, quantity * effectiveUnitCost) : 0;
@@ -90,6 +121,7 @@ export function StockMovementModal({
       reason,
       quantity,
       note: note.trim(),
+      supplierId: mode === 'RESTOCK' && supplierId !== '' ? supplierId : null,
       newCostPrice: mode === 'RESTOCK' && updateCost ? newCostPrice : null,
       recordAsExpense: mode === 'RESTOCK' ? recordAsExpense : false,
       expensePaymentMethod
@@ -117,8 +149,12 @@ export function StockMovementModal({
     : 0;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="card-ranum w-full max-w-lg p-6">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+    >
+      <div className="card-ranum max-h-[90vh] w-full max-w-lg overflow-y-auto p-6">
         <div className="mb-4 flex items-center justify-between border-b border-border-soft pb-3">
           <h3 className="text-base font-bold text-brand-navy">{title}</h3>
           <button
@@ -134,7 +170,7 @@ export function StockMovementModal({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-semibold text-text-primary">
-              Pilih Produk ATK *
+              Pilih Produk / Barang *
             </label>
             <select
               required
@@ -149,6 +185,93 @@ export function StockMovementModal({
               ))}
             </select>
           </div>
+
+          {mode === 'RESTOCK' && (
+            <div className="space-y-2">
+              <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-text-primary">
+                <Truck className="h-3.5 w-3.5 text-brand-orange" />
+                <span>Asal Supplier (Opsional)</span>
+              </label>
+              <select
+                value={supplierId}
+                onChange={(e) => {
+                  const val = e.target.value ? Number(e.target.value) : '';
+                  setSupplierId(val);
+                  if (val !== '' && productComparison) {
+                    const offer = productComparison.offers.find((o) => o.supplier_id === val);
+                    if (offer) {
+                      setCostInput(String(offer.buy_price));
+                    }
+                  }
+                }}
+                className="input-ranum w-full px-3 py-2 text-sm"
+              >
+                <option value="">-- Tanpa Supplier / Beli Bebas --</option>
+                {activeSuppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.phone ? ` (${s.phone})` : ''}
+                  </option>
+                ))}
+              </select>
+
+              {activeSuppliers.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-soft bg-subtle/60 px-3 py-2 text-[11px] text-text-muted">
+                  <span>Belum ada data supplier terdaftar.</span>
+                  {onJumpToSuppliers && (
+                    <button
+                      type="button"
+                      onClick={onJumpToSuppliers}
+                      className="font-semibold text-brand-orange hover:underline"
+                    >
+                      + Tambah Supplier
+                    </button>
+                  )}
+                </div>
+              ) : (
+                productComparison && (
+                  <div className="rounded-lg border border-accent-teal/30 bg-accent-teal/10 px-3 py-2 text-[11px] text-text-primary">
+                    <div className="flex items-center gap-1.5 font-semibold text-accent-teal">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        Termurah: {productComparison.cheapest_supplier_name} (
+                        {formatRupiah(productComparison.cheapest_price)}/
+                        {selectedProduct?.unit ?? 'pcs'})
+                      </span>
+                    </div>
+                    {selectedSupplierOffer && (
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-text-muted">
+                        <span>
+                          Harga di <strong>{selectedSupplierOffer.supplier_name}</strong>:{' '}
+                          <span className="font-semibold text-text-primary tabular-nums">
+                            {formatRupiah(selectedSupplierOffer.buy_price)}
+                          </span>
+                          {selectedSupplierOffer.diff_from_cheapest > 0 && (
+                            <span className="text-brand-orange-hover">
+                              {' '}
+                              (+{formatRupiah(selectedSupplierOffer.diff_from_cheapest)} lebih mahal)
+                            </span>
+                          )}
+                        </span>
+                        {(!updateCost || newCostPrice !== selectedSupplierOffer.buy_price) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUpdateCost(true);
+                              setCostInput(String(selectedSupplierOffer.buy_price));
+                            }}
+                            className="rounded-md bg-accent-teal/20 px-2 py-0.5 font-semibold text-accent-teal hover:bg-accent-teal/30"
+                          >
+                            Gunakan Harga Ini
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              )}
+            </div>
+          )}
 
           {mode === 'OUT' && (
             <div>
@@ -192,9 +315,17 @@ export function StockMovementModal({
               type="number"
               required
               min={mode === 'ADJUSTMENT' ? 0 : 1}
+              max={
+                mode === 'OUT' && selectedProduct
+                  ? Math.max(1, selectedProduct.stock)
+                  : undefined
+              }
               step={1}
-              value={quantity}
-              onChange={(e) => setQuantity(parseInt(e.target.value || '0', 10))}
+              value={qtyInput}
+              placeholder={mode === 'ADJUSTMENT' ? '0' : '1'}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setQtyInput(e.target.value)}
+              onBlur={() => setQtyInput(String(quantity))}
               className="input-ranum w-full px-3 py-2 text-sm font-semibold tabular-nums"
             />
             {selectedProduct && mode === 'ADJUSTMENT' && (
@@ -223,15 +354,22 @@ export function StockMovementModal({
 
               {updateCost && (
                 <div>
-                  <label className="mb-1 block text-xs text-text-muted">Harga Modal Baru (Rp)</label>
+                  <label className="mb-1 block text-xs text-text-muted">
+                    Harga Modal Baru (Rp)
+                    {selectedProduct && selectedProduct.margin_type !== 'MANUAL' && (
+                      <span className="ml-1 text-[11px] text-accent-teal">
+                        • Harga jual otomatis menyesuaikan margin
+                      </span>
+                    )}
+                  </label>
                   <input
                     type="number"
                     min={0}
                     step={1}
-                    value={newCostPrice}
-                    onChange={(e) =>
-                      setNewCostPrice(Math.max(0, parseInt(e.target.value || '0', 10)))
-                    }
+                    value={costInput}
+                    placeholder="0"
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => setCostInput(e.target.value)}
                     className="input-ranum w-full bg-card px-3 py-1.5 text-sm tabular-nums"
                   />
                 </div>
@@ -278,7 +416,7 @@ export function StockMovementModal({
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-text-primary">
-              Catatan {mode === 'ADJUSTMENT' ? '(Wajib diisi) *' : '(Supplier / Nota / Keterangan)'}
+              Catatan {mode === 'ADJUSTMENT' ? '(Wajib diisi) *' : '(No. Nota / Keterangan)'}
             </label>
             <input
               type="text"
@@ -288,7 +426,7 @@ export function StockMovementModal({
               onChange={(e) => setNote(e.target.value)}
               placeholder={
                 mode === 'RESTOCK'
-                  ? 'Contoh: Nota Supplier Mitra ATK #12'
+                  ? 'Contoh: No. Nota #INV-012 / beli 1 dus'
                   : mode === 'OUT'
                     ? 'Contoh: 1 rim HVS dipakai mesin print'
                     : 'Contoh: Hasil hitung fisik rak bulanan'
@@ -320,6 +458,9 @@ export function StockMovementModal({
           selectedProduct && pendingInput
             ? [
                 { label: 'Produk', value: selectedProduct.name },
+                ...(selectedSupplier
+                  ? [{ label: 'Asal Supplier', value: selectedSupplier.name }]
+                  : []),
                 {
                   label: 'Perubahan Stok',
                   value: `${selectedProduct.stock} → ${projectedAfter} ${selectedProduct.unit}`

@@ -129,7 +129,7 @@ export function Sidebar() {
               )}
               <span>{theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
             </span>
-            <span className="rounded-full bg-card/15 px-2 py-0.5 text-[10px] font-medium">
+            <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-medium text-white">
               {theme === 'dark' ? 'Gelap' : 'Terang'}
             </span>
           </button>

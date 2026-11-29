@@ -28,3 +28,18 @@ export function formatDateTimeId(sqliteDatetime: string): string {
     hour12: false
   }).format(date);
 }
+
+export function formatDateId(isoDate: string): string {
+  if (!isoDate) return '-';
+  const datePart = isoDate.split(' ')[0].split('T')[0];
+  const parts = datePart.split('-');
+  if (parts.length !== 3) return isoDate;
+  const date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  if (Number.isNaN(date.getTime())) return isoDate;
+
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  }).format(date);
+}

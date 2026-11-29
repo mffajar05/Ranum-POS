@@ -16,6 +16,7 @@ import {
 import { logActivity } from './audit.service';
 import { getStoreSettings } from './auth.service';
 import { requireAuthenticated } from './rbac.service';
+import { resolveAndValidateVoucher } from './voucher.service';
 
 interface ProductDbRow {
   id: number;
@@ -145,10 +146,26 @@ export function checkoutTransaction(
     throw new Error('Keranjang belanja masih kosong.');
   }
 
+  if (
+    input.paymentMethod !== 'CASH' &&
+    input.paymentMethod !== 'QRIS' &&
+    input.paymentMethod !== 'TRANSFER'
+  ) {
+    throw new Error('Metode pembayaran tidak valid.');
+  }
+
   const settings = getStoreSettings(db);
+  const rawVoucherCode = input.voucherCode?.trim() || '';
   const requestedDiscount = Math.max(0, toIntRupiah(input.discountAmount));
 
-  if (authed.role === 'CASHIER' && requestedDiscount > 0 && settings.allow_cashier_discount !== 1) {
+  // Diskon manual oleh kasir tetap tunduk pada kebijakan allow_cashier_discount;
+  // sedangkan voucher resmi yang dibuat OWNER dapat ditebus oleh kasir maupun OWNER.
+  if (
+    !rawVoucherCode &&
+    authed.role === 'CASHIER' &&
+    requestedDiscount > 0 &&
+    settings.allow_cashier_discount !== 1
+  ) {
     throw new Error('Akses ditolak: Kasir tidak diizinkan memberikan diskon transaksi.');
   }
 
@@ -259,6 +276,37 @@ export function checkoutTransaction(
       });
     }
 
+    const preTotals = calculateCartTotals(
+      preparedLines.map((l) => ({
+        itemType: l.itemType,
+        qty: l.qty,
+        unitCost: l.unitCost,
+        unitPrice: l.unitPrice,
+        adminFee: l.adminFee
+      })),
+      0
+    );
+
+    let appliedVoucherId: number | null = null;
+    let appliedVoucherCode: string | null = null;
+    let effectiveDiscount = requestedDiscount;
+
+    if (rawVoucherCode) {
+      if (preTotals.discountableSubtotal <= 0 && preTotals.ppobPrincipalTotal > 0) {
+        throw new Error(
+          'Voucher diskon tidak dapat digunakan hanya untuk pokok tagihan pembayaran online (PPOB) tanpa biaya jasa atau barang.'
+        );
+      }
+      const validated = resolveAndValidateVoucher(
+        db,
+        rawVoucherCode,
+        preTotals.discountableSubtotal
+      );
+      appliedVoucherId = validated.voucher.id;
+      appliedVoucherCode = validated.voucher.code;
+      effectiveDiscount = validated.discountAmount;
+    }
+
     const totals = calculateCartTotals(
       preparedLines.map((l) => ({
         itemType: l.itemType,
@@ -267,7 +315,7 @@ export function checkoutTransaction(
         unitPrice: l.unitPrice,
         adminFee: l.adminFee
       })),
-      requestedDiscount
+      effectiveDiscount
     );
 
     const payment = calculateChange(totals.totalAmount, input.paidAmount, input.paymentMethod);
@@ -281,8 +329,8 @@ export function checkoutTransaction(
       .prepare(
         `INSERT INTO transactions
           (invoice_number, user_id, cashier_name, status, payment_method, subtotal, discount_amount,
-           total_amount, paid_amount, change_amount, total_cost, total_profit, notes)
-         VALUES (?, ?, ?, 'COMPLETED', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           voucher_id, voucher_code, total_amount, paid_amount, change_amount, total_cost, total_profit, notes)
+         VALUES (?, ?, ?, 'COMPLETED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         invoiceNumber,
@@ -291,6 +339,8 @@ export function checkoutTransaction(
         input.paymentMethod,
         totals.subtotal,
         totals.discountAmount,
+        appliedVoucherId,
+        appliedVoucherCode,
         totals.totalAmount,
         payment.paidAmount,
         payment.changeAmount,
@@ -298,6 +348,14 @@ export function checkoutTransaction(
         totals.totalProfit,
         input.notes?.trim() || null
       );
+
+    if (appliedVoucherId !== null) {
+      db.prepare(
+        `UPDATE vouchers
+         SET used_count = used_count + 1, updated_at = datetime('now', 'localtime')
+         WHERE id = ?`
+      ).run(appliedVoucherId);
+    }
 
     const transactionId = Number(txRes.lastInsertRowid);
 
@@ -377,6 +435,7 @@ export function checkoutTransaction(
         invoiceNumber,
         itemCount: preparedLines.length,
         discountAmount: totals.discountAmount,
+        voucherCode: appliedVoucherCode ?? undefined,
         paymentMethod: input.paymentMethod,
         adjustedPriceItems: adjustedPriceItems.length > 0 ? adjustedPriceItems : undefined
       }
@@ -395,6 +454,7 @@ export function checkoutTransaction(
       paymentMethod: input.paymentMethod,
       subtotal: totals.subtotal,
       discountAmount: totals.discountAmount,
+      voucherCode: appliedVoucherCode,
       totalAmount: totals.totalAmount,
       paidAmount: payment.paidAmount,
       changeAmount: payment.changeAmount,

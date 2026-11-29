@@ -1,4 +1,10 @@
-import type { ItemType, MarginType, PaymentMethod, PriceRoundingStep } from '../types/pos';
+import type {
+  ItemType,
+  MarginType,
+  PaymentMethod,
+  PriceRoundingStep,
+  VoucherDiscountType
+} from '../types/pos';
 
 /**
  * Memastikan nilai uang selalu bilangan bulat Rupiah (INTEGER).
@@ -113,6 +119,8 @@ export function calculateLineAmounts(input: LineCalcInput): LineCalcResult {
 
 export interface CartTotalsResult {
   subtotal: number;
+  /** Bagian subtotal yang boleh dikenai diskon/voucher (tanpa pokok tagihan titipan PPOB) */
+  discountableSubtotal: number;
   discountAmount: number;
   totalAmount: number;
   totalCost: number;
@@ -123,6 +131,7 @@ export interface CartTotalsResult {
 
 /**
  * Menghitung ringkasan keranjang & laba transaksi (integer Rupiah).
+ * Pokok tagihan PPOB adalah uang titipan pelanggan sehingga tidak dapat dipotong diskon/voucher.
  */
 export function calculateCartTotals(
   items: LineCalcInput[],
@@ -147,12 +156,14 @@ export function calculateCartTotals(
     }
   }
 
-  const safeDiscount = Math.min(subtotal, Math.max(0, toIntRupiah(discountAmount)));
+  const discountableSubtotal = Math.max(0, subtotal - ppobPrincipalTotal);
+  const safeDiscount = Math.min(discountableSubtotal, Math.max(0, toIntRupiah(discountAmount)));
   const totalAmount = subtotal - safeDiscount;
   const totalProfit = grossProfit - safeDiscount;
 
   return {
     subtotal,
+    discountableSubtotal,
     discountAmount: safeDiscount,
     totalAmount,
     totalCost,
@@ -160,6 +171,33 @@ export function calculateCartTotals(
     ppobPrincipalTotal,
     ppobAdminFeeTotal
   };
+}
+
+/**
+ * Menghitung nominal potongan Rupiah (integer) dari sebuah voucher berdasarkan subtotal.
+ */
+export function calculateVoucherDiscount(
+  subtotal: number,
+  voucher: {
+    discount_type: VoucherDiscountType;
+    discount_value: number;
+    max_discount: number | null;
+  }
+): number {
+  const safeSubtotal = Math.max(0, toIntRupiah(subtotal));
+  const safeValue = Math.max(0, toIntRupiah(voucher.discount_value));
+  if (safeSubtotal === 0 || safeValue === 0) return 0;
+
+  if (voucher.discount_type === 'FIXED') {
+    return Math.min(safeSubtotal, safeValue);
+  }
+
+  const clampedPct = Math.min(100, safeValue);
+  let rawDiscount = Math.floor((safeSubtotal * clampedPct) / 100);
+  if (voucher.max_discount !== null && voucher.max_discount > 0) {
+    rawDiscount = Math.min(rawDiscount, toIntRupiah(voucher.max_discount));
+  }
+  return Math.min(safeSubtotal, Math.max(0, rawDiscount));
 }
 
 export function calculateChange(

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
-import type { ItemType, OwnerProduct, PublicProduct } from '@/types/pos';
+import type { AppliedVoucher, ItemType, OwnerProduct, PublicProduct } from '@/types/pos';
 import { toIntRupiah } from '@/lib/calculations';
+
+export type DiscountMode = 'MANUAL' | 'VOUCHER';
 
 export interface CartItem {
   key: string;
@@ -22,7 +24,9 @@ export interface CartItem {
 
 interface CartState {
   items: CartItem[];
+  discountMode: DiscountMode;
   discountAmount: number;
+  appliedVoucher: AppliedVoucher | null;
   lastHighlightedKey: string | null;
   addCatalogProduct: (product: PublicProduct | OwnerProduct) => string;
   addPpobItem: (params: {
@@ -44,21 +48,26 @@ interface CartState {
   updateUnitPrice: (key: string, unitPrice: number) => void;
   updateItemNote: (key: string, note: string) => void;
   removeItem: (key: string) => void;
+  setDiscountMode: (mode: DiscountMode) => void;
   setDiscountAmount: (amount: number) => void;
+  applyVoucher: (voucher: AppliedVoucher) => void;
+  clearVoucher: () => void;
   highlightItem: (key: string) => void;
   clearCart: () => void;
 }
 
 function computeCartSubtotal(items: CartItem[]): number {
   return items.reduce((sum, item) => {
-    const unit = item.itemType === 'PPOB' ? item.unitPrice + item.adminFee : item.unitPrice;
+    const unit = item.itemType === 'PPOB' ? item.adminFee : item.unitPrice;
     return sum + unit * item.qty;
   }, 0);
 }
 
 export const useCartStore = create<CartState>((set) => ({
   items: [],
+  discountMode: 'MANUAL',
   discountAmount: 0,
+  appliedVoucher: null,
   lastHighlightedKey: null,
 
   addCatalogProduct: (product) => {
@@ -199,8 +208,28 @@ export const useCartStore = create<CartState>((set) => ({
       };
     }),
 
+  setDiscountMode: (mode) =>
+    set((state) =>
+      mode === 'MANUAL'
+        ? { discountMode: 'MANUAL', appliedVoucher: null }
+        : { discountMode: 'VOUCHER', discountAmount: 0, appliedVoucher: state.appliedVoucher }
+    ),
+
   setDiscountAmount: (amount) =>
-    set({ discountAmount: Math.max(0, toIntRupiah(amount)) }),
+    set({
+      discountMode: 'MANUAL',
+      appliedVoucher: null,
+      discountAmount: Math.max(0, toIntRupiah(amount))
+    }),
+
+  applyVoucher: (voucher) =>
+    set({
+      discountMode: 'VOUCHER',
+      discountAmount: 0,
+      appliedVoucher: voucher
+    }),
+
+  clearVoucher: () => set({ appliedVoucher: null }),
 
   highlightItem: (key) => {
     set({ lastHighlightedKey: key });
@@ -211,5 +240,12 @@ export const useCartStore = create<CartState>((set) => ({
     }, 900);
   },
 
-  clearCart: () => set({ items: [], discountAmount: 0, lastHighlightedKey: null })
+  clearCart: () =>
+    set({
+      items: [],
+      discountMode: 'MANUAL',
+      discountAmount: 0,
+      appliedVoucher: null,
+      lastHighlightedKey: null
+    })
 }));

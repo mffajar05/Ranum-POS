@@ -42,18 +42,22 @@ export function VoidModal({ transaction, onClose, onConfirm }: VoidModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-      <div className="card-ranum w-full max-w-md p-6">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+    >
+      <div className="card-ranum max-h-[90vh] w-full max-w-md overflow-y-auto p-6">
         <div className="mb-4 flex items-center justify-between border-b border-border-soft pb-3">
           <div className="flex items-center gap-2 text-danger">
             <AlertTriangle className="h-5 w-5" />
-            <h3 className="text-base font-bold">Batalkan Transaksi (Void)</h3>
+            <h3 className="text-base font-bold">Batalkan Transaksi</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-text-muted hover:bg-subtle"
-            aria-label="Tutup modal void"
+            aria-label="Tutup modal pembatalan"
           >
             <X className="h-5 w-5" />
           </button>
@@ -67,7 +71,7 @@ export function VoidModal({ transaction, onClose, onConfirm }: VoidModalProps) {
               • Kasir: <strong>{transaction.cashier_name}</strong>
             </p>
             <p className="mt-1.5 text-text-muted">
-              Stok barang ATK pada transaksi ini akan dikembalikan otomatis ke Kartu Stok, transaksi
+              Stok barang pada transaksi ini akan dikembalikan otomatis ke Kartu Stok, transaksi
               tidak dihitung di Laporan Keuangan, dan pembatalan tercatat di Log Aktivitas.
             </p>
           </div>
@@ -101,7 +105,7 @@ export function VoidModal({ transaction, onClose, onConfirm }: VoidModalProps) {
               disabled={submitting || reason.trim().length < 3}
               className="rounded-lg bg-danger px-5 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
             >
-              {submitting ? 'Memproses...' : 'Konfirmasi Void'}
+              {submitting ? 'Memproses...' : 'Ya, Batalkan Transaksi'}
             </button>
           </div>
         </form>

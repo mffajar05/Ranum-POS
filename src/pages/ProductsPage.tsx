@@ -15,14 +15,16 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { CategoryManagerModal } from '@/components/products/CategoryManagerModal';
 import { ProductFormModal } from '@/components/products/ProductFormModal';
 import { StockMovementTab } from '@/components/inventory/StockMovementTab';
+import { SupplierTab } from '@/components/inventory/SupplierTab';
 
 export function ProductsPage() {
   const settings = useSettingsStore((s) => s.settings);
   const showToast = useToastStore((s) => s.showToast);
 
-  const [tab, setTab] = useState<'catalog' | 'stock'>('catalog');
+  const [tab, setTab] = useState<'catalog' | 'stock' | 'suppliers'>('catalog');
   const [products, setProducts] = useState<OwnerProduct[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<number | 'ALL'>('ALL');
   const [showInactive, setShowInactive] = useState(false);
@@ -41,6 +43,8 @@ export function ProductsPage() {
       setCategories(unwrapResult(catRes));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memuat katalog produk.', 'error');
+    } finally {
+      setLoading(false);
     }
   }, [showToast]);
 
@@ -145,8 +149,8 @@ export function ProductsPage() {
         )}
       </div>
 
-      {/* 2 Tab Bersih sesuai PRD */}
-      <div className="flex gap-2 border-b border-border-soft pb-3">
+      {/* Sub-Tab Produk & Stok */}
+      <div className="flex flex-wrap gap-2 border-b border-border-soft pb-3">
         <button
           type="button"
           onClick={() => setTab('catalog')}
@@ -169,6 +173,17 @@ export function ProductsPage() {
         >
           Keluar-Masuk Stok
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('suppliers')}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+            tab === 'suppliers'
+              ? 'bg-brand-orange text-white'
+              : 'bg-subtle text-text-primary hover:bg-border-soft/70'
+          }`}
+        >
+          Supplier &amp; Banding Harga
+        </button>
       </div>
 
       {tab === 'catalog' ? (
@@ -181,7 +196,7 @@ export function ProductsPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama produk atau kode SKU..."
+                placeholder="Cari nama barang atau kode barcode..."
                 className="input-ranum w-full py-2 pl-9 pr-3 text-sm"
               />
             </div>
@@ -330,7 +345,14 @@ export function ProductsPage() {
                       </tr>
                     );
                   })}
-                  {filteredProducts.length === 0 && (
+                  {loading && filteredProducts.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center text-sm text-text-muted">
+                        Memuat katalog produk...
+                      </td>
+                    </tr>
+                  )}
+                  {!loading && filteredProducts.length === 0 && (
                     <tr>
                       <td colSpan={7} className="px-4 py-10 text-center text-sm text-text-muted">
                         {categories.length === 0 ? (
@@ -383,8 +405,14 @@ export function ProductsPage() {
             </div>
           </div>
         </div>
+      ) : tab === 'stock' ? (
+        <StockMovementTab
+          products={products}
+          onStockChanged={loadData}
+          onOpenSuppliers={() => setTab('suppliers')}
+        />
       ) : (
-        <StockMovementTab products={products} onStockChanged={loadData} />
+        <SupplierTab products={products} />
       )}
 
       <ProductFormModal
@@ -393,6 +421,10 @@ export function ProductsPage() {
         roundingStep={settings?.price_rounding_step ?? 100}
         editingProduct={editingProduct}
         onClose={() => setIsModalOpen(false)}
+        onOpenCategoryManager={() => {
+          setIsModalOpen(false);
+          setIsCategoryModalOpen(true);
+        }}
         onCreate={handleCreate}
         onUpdate={handleUpdate}
       />
@@ -421,7 +453,7 @@ export function ProductsPage() {
           toggleTarget
             ? [
                 { label: 'Nama Produk', value: toggleTarget.name },
-                { label: 'Kode / SKU', value: toggleTarget.sku || 'Tanpa kode' },
+                { label: 'Kode / Barcode', value: toggleTarget.sku || 'Tanpa kode' },
                 { label: 'Harga Jual', value: formatRupiah(toggleTarget.sell_price) }
               ]
             : undefined

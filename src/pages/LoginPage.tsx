@@ -27,6 +27,7 @@ export function LoginPage() {
   // State Login Reguler
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
 
   useEffect(() => {
     if (currentUser) {
@@ -51,7 +52,8 @@ export function LoginPage() {
         storeName,
         fullName: ownerFullName,
         username: ownerUsername,
-        password: ownerPassword
+        password: ownerPassword,
+        rememberMe: true
       });
       showToast(`Selamat datang, ${owner.full_name}! Akun Pemilik Toko berhasil dibuat.`, 'success');
       navigate('/cashier', { replace: true });
@@ -63,7 +65,12 @@ export function LoginPage() {
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const user = await login({ username, password });
+      const allowRemember = bootstrap?.storeSettings.allow_remember_login !== 0;
+      const user = await login({
+        username,
+        password,
+        rememberMe: allowRemember ? rememberMe : false
+      });
       showToast(`Selamat datang, ${user.full_name}.`, 'success');
       navigate('/cashier', { replace: true });
     } catch (err) {
@@ -74,6 +81,7 @@ export function LoginPage() {
   const needsSetup = bootstrap?.needsOwnerSetup ?? false;
   const activeStoreName = bootstrap?.storeSettings.store_name || 'Nama Toko Anda';
   const activeUsers = bootstrap?.activeUsers ?? [];
+  const allowRememberLogin = bootstrap?.storeSettings.allow_remember_login !== 0;
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-canvas px-4 py-8">
@@ -208,7 +216,12 @@ export function LoginPage() {
                       <button
                         key={acc.id}
                         type="button"
-                        onClick={() => setUsername(acc.username)}
+                        onClick={() => {
+                          setUsername(acc.username);
+                          window.setTimeout(() => {
+                            document.getElementById('login-password')?.focus();
+                          }, 0);
+                        }}
                         className={`flex flex-col items-start rounded-lg border px-3 py-2 text-left transition-colors ${
                           selected
                             ? 'border-brand-orange bg-canvas ring-1 ring-brand-orange'
@@ -256,13 +269,34 @@ export function LoginPage() {
                 Password
               </label>
               <PasswordInput
+                id="login-password"
                 withLockIcon
                 required
+                autoFocus
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Masukkan password akun"
               />
             </div>
+
+            {allowRememberLogin && (
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border-soft bg-subtle/50 px-3 py-2.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-brand-orange"
+                />
+                <span>
+                  <span className="font-semibold text-text-primary">
+                    Tetap masuk di perangkat ini
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-text-muted">
+                    Tidak perlu masukkan password lagi saat buka aplikasi, sampai Anda klik Keluar.
+                  </span>
+                </span>
+              </label>
+            )}
 
             <button
               type="submit"
