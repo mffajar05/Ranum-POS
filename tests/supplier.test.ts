@@ -2,12 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 import { initDatabase } from '../electron/db/connection';
-import { createUser, setupFirstOwner } from '../electron/services/auth.service';
+import { createUser, getStoreSettings, setupFirstOwner } from '../electron/services/auth.service';
+import { buildStockLogsWorkbook } from '../electron/services/excel.service';
 import { ForbiddenError } from '../electron/services/rbac.service';
 import {
-  buildStockLogsCsv,
   listStockLogs,
   recordStockMovement
 } from '../electron/services/stock.service';
@@ -77,7 +78,7 @@ describe('Manajemen Supplier & Pembanding Harga', () => {
     db.close();
   });
 
-  it('membandingkan harga antar supplier dari termurah, auto-catat saat restok, dan menjaga snapshot CSV', async () => {
+  it('membandingkan harga antar supplier dari termurah, auto-catat saat restok, dan menjaga snapshot Excel', async () => {
     const { db, owner, product } = await setupSupplierTestEnv();
 
     const supMahal = createSupplier(db, owner, { name: 'Supplier Mahal', phone: '08111' });
@@ -104,8 +105,6 @@ describe('Manajemen Supplier & Pembanding Harga', () => {
       quantity: 10,
       supplierId: supMurah.id,
       newCostPrice: 2600,
-      recordAsExpense: true,
-      expensePaymentMethod: 'CASH',
       note: 'Nota #001'
     });
 
@@ -125,12 +124,15 @@ describe('Manajemen Supplier & Pembanding Harga', () => {
     expect(comp.offers[1].diff_from_cheapest).toBe(400);
     expect(comp.offers[2].diff_from_cheapest).toBe(900);
 
-    // Filter Kartu Stok berdasarkan supplier & verifikasi CSV memuat nama supplier
+    // Filter Kartu Stok berdasarkan supplier & verifikasi Excel memuat nama supplier
     const filteredLogs = listStockLogs(db, owner, { supplierId: supMurah.id });
     expect(filteredLogs).toHaveLength(1);
-    const csv = buildStockLogsCsv(filteredLogs);
-    expect(csv).toContain('Supplier');
-    expect(csv).toContain('Supplier Termurah');
+    const xlsxBuf = await buildStockLogsWorkbook(filteredLogs, getStoreSettings(db));
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(xlsxBuf as unknown as ArrayBuffer);
+    const allText = JSON.stringify(wb.getWorksheet('Kartu Stok')?.getSheetValues() ?? []);
+    expect(allText).toContain('Supplier');
+    expect(allText).toContain('Supplier Termurah');
 
     // Hapus 1 catatan harga penawaran
     deleteSupplierPrice(db, owner, offerSedang.id);

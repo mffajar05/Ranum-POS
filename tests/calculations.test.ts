@@ -1,7 +1,9 @@
+import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 import { initDatabase } from '../electron/db/connection';
 import { listActivityLogs } from '../electron/services/audit.service';
-import { createUser, setupFirstOwner } from '../electron/services/auth.service';
+import { createUser, getStoreSettings, setupFirstOwner } from '../electron/services/auth.service';
+import { buildStockLogsWorkbook } from '../electron/services/excel.service';
 import {
   createProduct,
   toggleProductActive,
@@ -9,7 +11,6 @@ import {
 } from '../electron/services/product.service';
 import { ForbiddenError } from '../electron/services/rbac.service';
 import {
-  buildStockLogsCsv,
   getStockSummary,
   listStockLogs,
   recordStockMovement
@@ -99,10 +100,10 @@ describe('Kalkulasi Margin, Pembulatan, Laba & Kembalian (Integer Rupiah)', () =
     const cashShort = calculateChange(116500, 100000, 'CASH');
     expect(cashShort.isSufficient).toBe(false);
 
-    const qris = calculateChange(116500, 0, 'QRIS');
-    expect(qris.isSufficient).toBe(true);
-    expect(qris.paidAmount).toBe(116500);
-    expect(qris.changeAmount).toBe(0);
+    const transfer = calculateChange(116500, 0, 'TRANSFER');
+    expect(transfer.isSufficient).toBe(true);
+    expect(transfer.paidAmount).toBe(116500);
+    expect(transfer.changeAmount).toBe(0);
   });
 
   it('mendeteksi input cepat scanner barcode HID (< 50ms + Enter) dan mengabaikan ketikan manual lambat', () => {
@@ -127,7 +128,7 @@ describe('Kalkulasi Margin, Pembulatan, Laba & Kembalian (Integer Rupiah)', () =
 });
 
 describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir', () => {
-  it('menjalankan CRUD produk, mutasi keluar-masuk stok + auto-expense, dan ekspor CSV (khusus OWNER)', async () => {
+  it('menjalankan CRUD produk, mutasi keluar-masuk stok + auto-expense, dan ekspor Excel (khusus OWNER)', async () => {
     const { db } = initDatabase(':memory:', { seedCategories: true, seedProducts: true });
     const owner = await setupFirstOwner(db, {
       storeName: 'Toko Ranum',
@@ -196,7 +197,7 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
     });
     expect(updated.sell_price).toBe(4000);
 
-    // Restok +10 dengan supplier wajib + update harga modal + catat pengeluaran otomatis
+    // Restok +10 dengan supplier wajib -> menambah nilai aset barang (bukan dicatat sebagai pengeluaran)
     const supA = createSupplier(db, owner, { name: 'Supplier A' });
     const restockLog = recordStockMovement(db, owner, {
       productId: created.id,
@@ -204,20 +205,16 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
       quantity: 10,
       supplierId: supA.id,
       note: 'Kulakan Supplier A',
-      newCostPrice: 3100,
-      recordAsExpense: true,
-      expensePaymentMethod: 'CASH'
+      newCostPrice: 3100
     });
     expect(restockLog.stock_before).toBe(20);
     expect(restockLog.stock_after).toBe(30);
     expect(restockLog.supplier_id).toBe(supA.id);
 
-    const expRow = db.prepare(`SELECT amount, category FROM expenses`).get() as {
-      amount: number;
-      category: string;
-    };
-    expect(expRow.category).toBe('STOCK_PURCHASE');
-    expect(expRow.amount).toBe(31000);
+    const expCount = (
+      db.prepare(`SELECT COUNT(*) AS cnt FROM expenses`).get() as { cnt: number }
+    ).cnt;
+    expect(expCount).toBe(0);
 
     // Pakai sendiri -2 & Opname ke 25
     const internalUse = recordStockMovement(db, owner, {
@@ -237,16 +234,20 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
     expect(opname.change_qty).toBe(-3);
     expect(opname.stock_after).toBe(25);
 
-    // Ringkasan & CSV
+    // Ringkasan & Excel (.xlsx)
     const summary = getStockSummary(db, owner);
     expect(summary.totalTrackedProducts).toBeGreaterThanOrEqual(5);
     expect(summary.totalInventoryAssetValue).toBeGreaterThan(0);
 
     const logs = listStockLogs(db, owner, { productId: created.id });
     expect(logs.length).toBe(4); // stok awal + restock + internal_use + adjustment
-    const csv = buildStockLogsCsv(logs);
-    expect(csv.startsWith('\uFEFFWaktu,SKU,Nama Produk')).toBe(true);
-    expect(csv).toContain('Pensil 2B Faber-Castell');
+    const xlsxBuf = await buildStockLogsWorkbook(logs, getStoreSettings(db));
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(xlsxBuf as unknown as ArrayBuffer);
+    const sheet = wb.getWorksheet('Kartu Stok');
+    expect(sheet).toBeDefined();
+    const allText = JSON.stringify(sheet?.getSheetValues() ?? []);
+    expect(allText).toContain('Pensil 2B Faber-Castell');
 
     // Nonaktifkan produk
     const deactivated = toggleProductActive(db, owner, created.id, false);
@@ -357,7 +358,7 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
           unitPrice: 10000
         }
       ],
-      paymentMethod: 'QRIS',
+      paymentMethod: 'TRANSFER',
       discountAmount: 1000,
       paidAmount: 9000
     });

@@ -5,7 +5,7 @@ import {
   ArrowUpRight,
   Boxes,
   ClipboardCheck,
-  Download,
+  FileSpreadsheet,
   Layers,
   RotateCcw,
   Wallet
@@ -32,12 +32,12 @@ interface StockMovementTabProps {
 }
 
 const REASON_LABELS: Record<string, string> = {
-  SALE: 'Penjualan Kasir',
-  VOID_RETURN: 'Pengembalian Batal',
-  RESTOCK: 'Restok Masuk',
-  INTERNAL_USE: 'Pakai Sendiri',
+  SALE: 'Terjual di Kasir',
+  VOID_RETURN: 'Kembali (Batal)',
+  RESTOCK: 'Stok Masuk',
+  INTERNAL_USE: 'Dipakai Sendiri',
   DAMAGED_LOST: 'Rusak / Hilang',
-  ADJUSTMENT: 'Opname Stok'
+  ADJUSTMENT: 'Penyesuaian Stok'
 };
 
 export function StockMovementTab({
@@ -110,15 +110,15 @@ export function StockMovementTab({
       );
       await Promise.all([loadData(), onStockChanged()]);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menyimpan mutasi stok.', 'error');
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan perubahan stok.', 'error');
       throw err;
     }
   };
 
-  const handleExportCsv = async () => {
+  const handleExportExcel = async () => {
     try {
       const result = unwrapResult(
-        await getPosApi().exportStockLogsCsv({
+        await getPosApi().exportStockLogsExcel({
           productId: filterProductId === 'ALL' ? null : Number(filterProductId),
           supplierId: filterSupplierId === 'ALL' ? null : Number(filterSupplierId),
           direction: filterDirection,
@@ -127,10 +127,10 @@ export function StockMovementTab({
         })
       );
       if (result) {
-        showToast(`Kartu Stok diekspor (${result.rowCount} baris).`, 'success');
+        showToast(`Kartu Stok berhasil diekspor ke Excel (${result.rowCount} baris).`, 'success');
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal mengekspor CSV.', 'error');
+      showToast(err instanceof Error ? err.message : 'Gagal mengekspor Excel.', 'error');
     }
   };
 
@@ -190,7 +190,7 @@ export function StockMovementTab({
               className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
             >
               <ArrowDownLeft className="h-4 w-4" />
-              <span>Restok Masuk</span>
+              <span>Tambah Stok Masuk</span>
             </button>
             <button
               type="button"
@@ -208,7 +208,7 @@ export function StockMovementTab({
               className="btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
             >
               <ClipboardCheck className="h-4 w-4" />
-              <span>Opname Stok</span>
+              <span>Sesuaikan Stok</span>
             </button>
             <button
               type="button"
@@ -217,17 +217,17 @@ export function StockMovementTab({
               className="inline-flex items-center gap-1.5 rounded-lg border border-border-soft bg-card px-3.5 py-2 text-xs font-semibold text-brand-navy hover:bg-subtle disabled:opacity-50"
             >
               <Layers className="h-4 w-4 text-brand-orange" />
-              <span>Batch FIFO Aktif</span>
+              <span>Rincian Aset Stok</span>
             </button>
           </div>
 
           <button
             type="button"
-            onClick={handleExportCsv}
+            onClick={handleExportExcel}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border-soft bg-card px-3.5 py-2 text-xs font-semibold text-brand-navy hover:bg-subtle"
           >
-            <Download className="h-4 w-4" />
-            <span>Ekspor CSV</span>
+            <FileSpreadsheet className="h-4 w-4 text-accent-teal" />
+            <span>Ekspor Excel (.xlsx)</span>
           </button>
         </div>
 
@@ -266,17 +266,17 @@ export function StockMovementTab({
 
           <div className="min-w-[150px] flex-1">
             <label className="mb-1 block text-[11px] font-semibold text-text-muted">
-              Arah Mutasi
+              Jenis Perubahan
             </label>
             <select
               value={filterDirection}
               onChange={(e) => setFilterDirection(e.target.value as StockDirection | 'ALL')}
               className="input-ranum w-full px-3 py-2 text-xs"
             >
-              <option value="ALL">Semua Arah</option>
+              <option value="ALL">Semua Perubahan</option>
               <option value="IN">Stok Masuk</option>
               <option value="OUT">Stok Keluar</option>
-              <option value="ADJUST">Opname / Penyesuaian</option>
+              <option value="ADJUST">Penyesuaian Stok</option>
             </select>
           </div>
 
@@ -427,7 +427,7 @@ export function StockMovementTab({
               {!loading && logs.length === 0 && (
                 <tr>
                   <td colSpan={10} className="px-4 py-8 text-center text-sm text-text-muted">
-                    Belum ada riwayat mutasi stok sesuai filter yang dipilih.
+                    Belum ada catatan perubahan stok sesuai filter yang dipilih.
                   </td>
                 </tr>
               )}

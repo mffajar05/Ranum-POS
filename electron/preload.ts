@@ -44,8 +44,8 @@ const posApi: PosIpcApi = {
   listCategories: () => ipcRenderer.invoke('pos:listCategories'),
   listActivityLogs: (filter?: ActivityLogFilter | number) =>
     ipcRenderer.invoke('pos:listActivityLogs', filter),
-  exportActivityLogsCsv: (filter?: ActivityLogFilter) =>
-    ipcRenderer.invoke('pos:exportActivityLogsCsv', filter),
+  exportActivityLogsExcel: (filter?: ActivityLogFilter) =>
+    ipcRenderer.invoke('pos:exportActivityLogsExcel', filter),
 
   // Fase 2 — Produk & Margin
   createProduct: (input: ProductCreateInput) => ipcRenderer.invoke('pos:createProduct', input),
@@ -63,8 +63,8 @@ const posApi: PosIpcApi = {
     ipcRenderer.invoke('pos:listStockBatches', productId, includeExhausted),
   recordStockMovement: (input: StockMovementInput) =>
     ipcRenderer.invoke('pos:recordStockMovement', input),
-  exportStockLogsCsv: (filter?: StockLogFilter) =>
-    ipcRenderer.invoke('pos:exportStockLogsCsv', filter),
+  exportStockLogsExcel: (filter?: StockLogFilter) =>
+    ipcRenderer.invoke('pos:exportStockLogsExcel', filter),
 
   // Fase 2 — Kasir, Scanner & Checkout
   findProductBySku: (sku: string) => ipcRenderer.invoke('pos:findProductBySku', sku),
@@ -86,8 +86,8 @@ const posApi: PosIpcApi = {
 
   // Fase 3 — Laporan Keuangan & Pengeluaran Toko
   getFinanceReport: (filter: FinanceFilter) => ipcRenderer.invoke('pos:getFinanceReport', filter),
-  exportFinanceReportCsv: (filter: FinanceFilter) =>
-    ipcRenderer.invoke('pos:exportFinanceReportCsv', filter),
+  exportFinanceReportExcel: (filter: FinanceFilter) =>
+    ipcRenderer.invoke('pos:exportFinanceReportExcel', filter),
   listExpenses: (filter?: ExpenseFilter) => ipcRenderer.invoke('pos:listExpenses', filter),
   createExpense: (input: ExpenseCreateInput) => ipcRenderer.invoke('pos:createExpense', input),
   updateExpense: (input: ExpenseUpdateInput) => ipcRenderer.invoke('pos:updateExpense', input),

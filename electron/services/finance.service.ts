@@ -1,35 +1,41 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type {
   CashierDepositRow,
+  ExpenseCategory,
   ExpenseCreateInput,
   ExpenseFilter,
   ExpenseItem,
   ExpenseUpdateInput,
   FinanceCategoryRow,
+  FinanceExportBundle,
   FinanceFilter,
   FinanceReport,
   TopProductRow,
+  TransactionListItem,
   UserPublic
 } from '../../src/types/pos';
 import { toIntRupiah } from '../../src/lib/calculations';
 import { logActivity } from './audit.service';
+import { getStoreSettings } from './auth.service';
 import { requireOwner } from './rbac.service';
+import { getStockSummary } from './stock.service';
 
-const VALID_EXPENSE_CATEGORIES = new Set([
-  'OPERATIONAL_PRINT',
-  'STOCK_PURCHASE',
-  'UTILITIES',
-  'SALARY',
-  'RENT_MAINTENANCE',
-  'OTHER'
-]);
+export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
+  OPERATIONAL_PRINT: 'Kebutuhan Cetak & Fotokopi',
+  UTILITIES: 'Listrik & Internet',
+  SALARY: 'Gaji Karyawan',
+  RENT_MAINTENANCE: 'Sewa & Perawatan Toko',
+  OTHER: 'Biaya Lainnya'
+};
+
+const VALID_EXPENSE_CATEGORIES = new Set<string>(Object.keys(EXPENSE_CATEGORY_LABELS));
 
 /**
- * Menghasilkan Laporan Keuangan Toko lengkap (KHUSUS OWNER):
- * - Hanya menghitung transaksi COMPLETED (VOID otomatis tidak dihitung)
- * - Memisahkan perputaran pokok tagihan PPOB dari omzet & laba riil
- * - Menghitung Laba Bersih Riil = (Laba Kotor ATK/Jasa + Biaya Admin PPOB) - Pengeluaran Operasional
- * - Menghitung Arus Kas per metode bayar (Tunai / QRIS / Transfer)
+ * Menghasilkan Laporan Keuangan Toko yang sederhana & siap pakai untuk keputusan cepat Pemilik:
+ * - Hanya menghitung transaksi selesai (transaksi batal tidak dihitung)
+ * - Memisahkan tagihan titipan pelanggan PPOB dari penjualan toko
+ * - Keuntungan Bersih = Total Penjualan - Modal Barang Terjual - Pengeluaran Toko
+ * - Belanja stok murni diperlakukan sebagai Aset Barang (inventoryAsset), bukan pengeluaran
  */
 export function getFinanceReport(
   db: DatabaseSync,
@@ -51,15 +57,14 @@ export function getFinanceReport(
   }
   const txWhere = `WHERE ${txConditions.join(' AND ')}`;
 
-  // 1. Agregasi header transaksi (jumlah, diskon, kas masuk per metode)
+  // 1. Ringkasan transaksi & uang masuk per metode bayar (Tunai & Transfer Bank)
   const txAgg = db
     .prepare(
       `SELECT
         COUNT(*) AS txCount,
         COALESCE(SUM(t.discount_amount), 0) AS totalDiscount,
         COALESCE(SUM(CASE WHEN t.payment_method = 'CASH' THEN t.total_amount ELSE 0 END), 0) AS inCash,
-        COALESCE(SUM(CASE WHEN t.payment_method = 'QRIS' THEN t.total_amount ELSE 0 END), 0) AS inQris,
-        COALESCE(SUM(CASE WHEN t.payment_method = 'TRANSFER' THEN t.total_amount ELSE 0 END), 0) AS inTransfer
+        COALESCE(SUM(CASE WHEN t.payment_method != 'CASH' THEN t.total_amount ELSE 0 END), 0) AS inTransfer
       FROM transactions t
       ${txWhere}`
     )
@@ -67,11 +72,10 @@ export function getFinanceReport(
     txCount: number;
     totalDiscount: number;
     inCash: number;
-    inQris: number;
     inTransfer: number;
   };
 
-  // 2. Agregasi item transaksi (pisahkan PPOB principal vs admin fee vs regular sales, gunakan line_cost eksak FIFO)
+  // 2. Ringkasan penjualan barang/jasa, biaya jasa PPOB, dan modal barang terjual
   const itemAgg = db
     .prepare(
       `SELECT
@@ -90,24 +94,20 @@ export function getFinanceReport(
     totalCogs: number;
   };
 
-  // 3. Agregasi pengeluaran toko pada periode terpilih:
-  //    - operationalExpenses mengecualikan STOCK_PURCHASE agar tidak double-counting dengan totalCogs di Laba Bersih.
-  //    - outCash & outTransfer tetap menghitung seluruh kas keluar (termasuk STOCK_PURCHASE) untuk Arus Kas.
+  // 3. Pengeluaran rutin toko (mengecualikan catatan legacy STOCK_PURCHASE karena belanja stok = aset)
   const expAgg = db
     .prepare(
       `SELECT
-        COALESCE(SUM(CASE WHEN category != 'STOCK_PURCHASE' THEN amount ELSE 0 END), 0) AS operationalExpenses,
-        COALESCE(SUM(CASE WHEN category = 'STOCK_PURCHASE' THEN amount ELSE 0 END), 0) AS stockPurchaseTotal,
-        COALESCE(SUM(CASE WHEN payment_method = 'CASH' THEN amount ELSE 0 END), 0) AS outCash,
-        COALESCE(SUM(CASE WHEN payment_method = 'TRANSFER' THEN amount ELSE 0 END), 0) AS outTransfer
+        COALESCE(SUM(amount), 0) AS operationalExpenses,
+        COUNT(*) AS operationalExpenseCount
       FROM expenses
-      WHERE date(expense_date) >= date(?) AND date(expense_date) <= date(?)`
+      WHERE category != 'STOCK_PURCHASE'
+        AND date(expense_date) >= date(?)
+        AND date(expense_date) <= date(?)`
     )
     .get(filter.startDate, filter.endDate) as {
     operationalExpenses: number;
-    stockPurchaseTotal: number;
-    outCash: number;
-    outTransfer: number;
+    operationalExpenseCount: number;
   };
 
   const regularSalesRevenue = Number(itemAgg.regularSalesRevenue ?? 0);
@@ -119,18 +119,16 @@ export function getFinanceReport(
   const netSalesRevenue = regularSalesRevenue - totalDiscount + ppobAdminRevenue;
   const grossProfit = netSalesRevenue - totalCogs;
   const totalExpenses = Number(expAgg.operationalExpenses ?? 0);
-  const stockPurchaseTotal = Number(expAgg.stockPurchaseTotal ?? 0);
+  const operationalExpenseCount = Number(expAgg.operationalExpenseCount ?? 0);
   const netProfit = grossProfit - totalExpenses;
 
-  const inCash = Number(txAgg.inCash ?? 0);
-  const inQris = Number(txAgg.inQris ?? 0);
-  const inTransfer = Number(txAgg.inTransfer ?? 0);
-  const totalIn = inCash + inQris + inTransfer;
-  const outCash = Number(expAgg.outCash ?? 0);
-  const outTransfer = Number(expAgg.outTransfer ?? 0);
-  const totalOut = outCash + outTransfer;
+  const cashReceived = Number(txAgg.inCash ?? 0);
+  const transferReceived = Number(txAgg.inTransfer ?? 0);
 
-  // 4. Ringkasan per kategori
+  // 4. Nilai aset stok barang saat ini (dari stok aktif di toko)
+  const stockSummary = getStockSummary(db, actor);
+
+  // 5. Penjualan per kategori
   const byCategory = db
     .prepare(
       `SELECT
@@ -148,7 +146,7 @@ export function getFinanceReport(
     )
     .all(...txParams) as unknown as FinanceCategoryRow[];
 
-  // 5. Tabel Setoran per Kasir
+  // 6. Setoran per kasir (Tunai & Transfer Bank)
   const byCashier = db
     .prepare(
       `SELECT
@@ -156,8 +154,7 @@ export function getFinanceReport(
         t.cashier_name AS cashierName,
         COUNT(*) AS txCount,
         COALESCE(SUM(CASE WHEN t.payment_method = 'CASH' THEN t.total_amount ELSE 0 END), 0) AS cashTotal,
-        COALESCE(SUM(CASE WHEN t.payment_method = 'QRIS' THEN t.total_amount ELSE 0 END), 0) AS qrisTotal,
-        COALESCE(SUM(CASE WHEN t.payment_method = 'TRANSFER' THEN t.total_amount ELSE 0 END), 0) AS transferTotal,
+        COALESCE(SUM(CASE WHEN t.payment_method != 'CASH' THEN t.total_amount ELSE 0 END), 0) AS transferTotal,
         COALESCE(SUM(t.total_amount), 0) AS grandTotal
       FROM transactions t
       ${txWhere}
@@ -166,7 +163,7 @@ export function getFinanceReport(
     )
     .all(...txParams) as unknown as CashierDepositRow[];
 
-  // 6. Top 10 Produk/Jasa Terlaris
+  // 7. 10 Produk / Jasa Terlaris
   const topProducts = db
     .prepare(
       `SELECT
@@ -197,23 +194,88 @@ export function getFinanceReport(
     totalCogs,
     grossProfit,
     totalExpenses,
-    stockPurchaseTotal,
+    operationalExpenseCount,
     netProfit,
-    cashFlow: {
-      inCash,
-      inQris,
-      inTransfer,
-      totalIn,
-      outCash,
-      outTransfer,
-      totalOut,
-      netCash: inCash - outCash,
-      netNonCash: inQris + inTransfer - outTransfer,
-      netTotal: totalIn - totalOut
+    paymentReceived: {
+      cash: cashReceived,
+      transfer: transferReceived,
+      total: cashReceived + transferReceived
+    },
+    inventoryAsset: {
+      totalValue: stockSummary.totalInventoryAssetValue,
+      trackedProducts: stockSummary.totalTrackedProducts,
+      lowStockCount: stockSummary.lowStockCount
     },
     byCategory,
     byCashier,
     topProducts
+  };
+}
+
+/**
+ * Mengumpulkan paket data lengkap untuk ekspor Excel Laporan Keuangan (3 Sheet bersih).
+ */
+export function getFinanceExportBundle(
+  db: DatabaseSync,
+  actor: UserPublic | null,
+  filter: FinanceFilter
+): FinanceExportBundle {
+  requireOwner(actor);
+
+  const report = getFinanceReport(db, actor, filter);
+  const storeSettings = getStoreSettings(db);
+
+  const txConditions = [
+    `t.status = 'COMPLETED'`,
+    `date(t.created_at) >= date(?)`,
+    `date(t.created_at) <= date(?)`
+  ];
+  const txParams: Array<string | number> = [filter.startDate, filter.endDate];
+  let cashierFilterLabel = 'Semua Kasir';
+
+  if (filter.cashierId) {
+    txConditions.push('t.user_id = ?');
+    txParams.push(filter.cashierId);
+    const userRow = db
+      .prepare(`SELECT full_name FROM users WHERE id = ?`)
+      .get(filter.cashierId) as { full_name: string } | undefined;
+    if (userRow?.full_name) {
+      cashierFilterLabel = userRow.full_name;
+    }
+  }
+
+  const transactions = db
+    .prepare(
+      `SELECT
+        t.id, t.invoice_number, t.user_id, t.cashier_name, t.status, t.payment_method,
+        t.subtotal, t.discount_amount, t.voucher_id, t.voucher_code,
+        t.total_amount, t.paid_amount, t.change_amount, t.notes,
+        t.void_reason, t.voided_by_name, t.created_at, t.voided_at,
+        t.total_cost, t.total_profit,
+        (SELECT COALESCE(SUM(qty), 0) FROM transaction_items WHERE transaction_id = t.id) AS item_count
+      FROM transactions t
+      WHERE ${txConditions.join(' AND ')}
+      ORDER BY t.created_at ASC, t.id ASC`
+    )
+    .all(...txParams) as unknown as TransactionListItem[];
+
+  const expenses = db
+    .prepare(
+      `SELECT id, expense_date, category, payment_method, amount, description, user_id, user_name, created_at
+       FROM expenses
+       WHERE category != 'STOCK_PURCHASE'
+         AND date(expense_date) >= date(?)
+         AND date(expense_date) <= date(?)
+       ORDER BY expense_date ASC, id ASC`
+    )
+    .all(filter.startDate, filter.endDate) as unknown as ExpenseItem[];
+
+  return {
+    report,
+    transactions,
+    expenses,
+    storeSettings,
+    cashierFilterLabel
   };
 }
 
@@ -224,7 +286,7 @@ export function listExpenses(
 ): ExpenseItem[] {
   requireOwner(actor);
 
-  const conditions: string[] = [];
+  const conditions: string[] = [`category != 'STOCK_PURCHASE'`];
   const params: Array<string | number> = [];
 
   if (filter?.startDate) {
@@ -240,7 +302,7 @@ export function listExpenses(
     params.push(filter.category);
   }
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
   const limit = Math.max(1, Math.min(500, Math.floor(filter?.limit ?? 200)));
   params.push(limit);
 
@@ -266,17 +328,18 @@ export function createExpense(
   const amount = toIntRupiah(input.amount);
   const description = input.description.trim();
   const paymentMethod = input.paymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH';
+  const rawCategory = String(input.category);
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
     throw new Error('Format tanggal pengeluaran tidak valid (YYYY-MM-DD).');
   }
-  if (!VALID_EXPENSE_CATEGORIES.has(input.category)) {
-    throw new Error('Kategori pengeluaran tidak valid.');
-  }
-  if (input.category === 'STOCK_PURCHASE') {
+  if (rawCategory === 'STOCK_PURCHASE') {
     throw new Error(
-      'Belanja / kulakan stok tidak dapat dicatat manual di sini. Silakan catat melalui menu Produk & Stok → Restok Masuk.'
+      'Belanja stok merupakan aset barang dan dicatat melalui menu Produk & Stok → Tambah Stok Masuk, bukan di Pengeluaran Toko.'
     );
+  }
+  if (!VALID_EXPENSE_CATEGORIES.has(rawCategory)) {
+    throw new Error('Kategori pengeluaran tidak valid.');
   }
   if (amount <= 0) {
     throw new Error('Nominal pengeluaran harus lebih dari Rp0.');
@@ -292,7 +355,7 @@ export function createExpense(
         `INSERT INTO expenses (expense_date, category, payment_method, amount, description, user_id, user_name)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(expenseDate, input.category, paymentMethod, amount, description, owner.id, owner.full_name);
+      .run(expenseDate, rawCategory, paymentMethod, amount, description, owner.id, owner.full_name);
 
     const newId = Number(res.lastInsertRowid);
     const created = db
@@ -302,6 +365,7 @@ export function createExpense(
       )
       .get(newId) as unknown as ExpenseItem;
 
+    const catLabel = EXPENSE_CATEGORY_LABELS[rawCategory as ExpenseCategory] ?? rawCategory;
     logActivity(db, {
       userId: owner.id,
       userName: owner.full_name,
@@ -309,8 +373,8 @@ export function createExpense(
       actionType: 'EXPENSE_CREATE',
       entityType: 'expense',
       entityId: newId,
-      summary: `Mencatat pengeluaran ${input.category}: "${description}" sebesar Rp${amount.toLocaleString('id-ID')} (${paymentMethod})`,
-      metadata: { expenseDate, category: input.category, paymentMethod, amount }
+      summary: `Mencatat pengeluaran (${catLabel}): "${description}" sebesar Rp${amount.toLocaleString('id-ID')} (${paymentMethod === 'CASH' ? 'Tunai' : 'Transfer Bank'})`,
+      metadata: { expenseDate, category: rawCategory, paymentMethod, amount }
     });
 
     db.exec('COMMIT');
@@ -331,7 +395,7 @@ export function updateExpense(
   const existing = db
     .prepare(
       `SELECT id, expense_date, category, payment_method, amount, description
-       FROM expenses WHERE id = ?`
+       FROM expenses WHERE id = ? AND category != 'STOCK_PURCHASE'`
     )
     .get(input.id) as
     | {
@@ -352,17 +416,16 @@ export function updateExpense(
   const amount = toIntRupiah(input.amount);
   const description = input.description.trim();
   const paymentMethod = input.paymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH';
+  const rawCategory = String(input.category);
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
     throw new Error('Format tanggal pengeluaran tidak valid (YYYY-MM-DD).');
   }
-  if (!VALID_EXPENSE_CATEGORIES.has(input.category)) {
-    throw new Error('Kategori pengeluaran tidak valid.');
+  if (rawCategory === 'STOCK_PURCHASE') {
+    throw new Error('Belanja stok merupakan aset barang dan tidak dapat dicatat sebagai pengeluaran.');
   }
-  if (input.category === 'STOCK_PURCHASE' && existing.category !== 'STOCK_PURCHASE') {
-    throw new Error(
-      'Kategori Belanja / Kulakan Stok hanya untuk catatan otomatis dari Restok Masuk.'
-    );
+  if (!VALID_EXPENSE_CATEGORIES.has(rawCategory)) {
+    throw new Error('Kategori pengeluaran tidak valid.');
   }
   if (amount <= 0) {
     throw new Error('Nominal pengeluaran harus lebih dari Rp0.');
@@ -377,7 +440,7 @@ export function updateExpense(
       `UPDATE expenses
        SET expense_date = ?, category = ?, payment_method = ?, amount = ?, description = ?
        WHERE id = ?`
-    ).run(expenseDate, input.category, paymentMethod, amount, description, input.id);
+    ).run(expenseDate, rawCategory, paymentMethod, amount, description, input.id);
 
     const updated = db
       .prepare(
@@ -393,7 +456,7 @@ export function updateExpense(
       actionType: 'EXPENSE_UPDATE',
       entityType: 'expense',
       entityId: input.id,
-      summary: `Memperbarui pengeluaran "${description}" (${existing.amount.toLocaleString('id-ID')} → Rp${amount.toLocaleString('id-ID')})`,
+      summary: `Memperbarui pengeluaran "${description}" (Rp${existing.amount.toLocaleString('id-ID')} → Rp${amount.toLocaleString('id-ID')})`,
       metadata: {
         before: {
           expenseDate: existing.expense_date,
@@ -404,7 +467,7 @@ export function updateExpense(
         },
         after: {
           expenseDate,
-          category: input.category,
+          category: rawCategory,
           paymentMethod,
           amount,
           description
@@ -428,7 +491,10 @@ export function deleteExpense(
   const owner = requireOwner(actor);
 
   const existing = db
-    .prepare(`SELECT id, category, amount, description, expense_date FROM expenses WHERE id = ?`)
+    .prepare(
+      `SELECT id, category, amount, description, expense_date
+       FROM expenses WHERE id = ? AND category != 'STOCK_PURCHASE'`
+    )
     .get(expenseId) as
     | { id: number; category: string; amount: number; description: string; expense_date: string }
     | undefined;
@@ -457,65 +523,4 @@ export function deleteExpense(
     db.exec('ROLLBACK');
     throw err;
   }
-}
-
-function escapeCsvCell(value: string | number | null | undefined): string {
-  const str = value === null || value === undefined ? '' : String(value);
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-export function buildFinanceReportCsv(report: FinanceReport): string {
-  const lines: Array<Array<string | number>> = [
-    ['LAPORAN KEUANGAN RANUM POS'],
-    ['Periode', `${report.startDate} s/d ${report.endDate}`],
-    ['Jumlah Transaksi Selesai', report.transactionCount],
-    [],
-    ['RINGKASAN LABA RUGI (Rp)', 'Nominal'],
-    ['Pendapatan Penjualan ATK & Jasa', report.regularSalesRevenue],
-    ['Pendapatan Jasa / Admin PPOB', report.ppobAdminRevenue],
-    ['Diskon Transaksi', -report.totalDiscount],
-    ['Pendapatan Penjualan Bersih', report.netSalesRevenue],
-    ['Harga Pokok Penjualan (Modal Terjual)', -report.totalCogs],
-    ['Laba Kotor', report.grossProfit],
-    ['Total Pengeluaran Operasional', -report.totalExpenses],
-    ['LABA BERSIH RIIL', report.netProfit],
-    ['Info: Belanja / Kulakan Stok (Arus Kas, Non-Beban Laba Rugi)', report.stockPurchaseTotal],
-    ['Info: Perputaran Pokok Tagihan PPOB (Non-Omzet)', report.ppobPrincipalVolume],
-    [],
-    ['ARUS KAS', 'Masuk (Rp)', 'Keluar (Rp)', 'Bersih (Rp)'],
-    ['Tunai (CASH)', report.cashFlow.inCash, report.cashFlow.outCash, report.cashFlow.netCash],
-    ['QRIS', report.cashFlow.inQris, 0, report.cashFlow.inQris],
-    [
-      'Transfer Bank',
-      report.cashFlow.inTransfer,
-      report.cashFlow.outTransfer,
-      report.cashFlow.inTransfer - report.cashFlow.outTransfer
-    ],
-    ['Total Arus Kas', report.cashFlow.totalIn, report.cashFlow.totalOut, report.cashFlow.netTotal],
-    [],
-    ['SETORAN PER KASIR', 'Jumlah Transaksi', 'Tunai', 'QRIS', 'Transfer', 'Total Setoran'],
-    ...report.byCashier.map((c) => [
-      c.cashierName,
-      c.txCount,
-      c.cashTotal,
-      c.qrisTotal,
-      c.transferTotal,
-      c.grandTotal
-    ]),
-    [],
-    ['RINGKASAN PER KATEGORI', 'Qty Terjual', 'Pendapatan', 'Modal', 'Laba', 'Pokok PPOB'],
-    ...report.byCategory.map((cat) => [
-      cat.categoryName,
-      cat.itemCount,
-      cat.revenue,
-      cat.cost,
-      cat.profit,
-      cat.ppobPrincipal
-    ])
-  ];
-
-  return `\uFEFF${lines.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')}`;
 }

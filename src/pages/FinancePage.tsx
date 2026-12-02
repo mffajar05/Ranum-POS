@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  ArrowDownRight,
-  ArrowUpRight,
-  Download,
-  Info,
+  AlertTriangle,
+  Banknote,
+  ChevronRight,
+  FileSpreadsheet,
+  Landmark,
+  Package,
+  Receipt,
   TrendingUp,
   Wallet
 } from 'lucide-react';
@@ -13,7 +17,7 @@ import { getPosApi, unwrapResult } from '@/lib/ipc';
 import { useToastStore } from '@/store/useToastStore';
 import { ExpenseTab } from '@/components/finance/ExpenseTab';
 
-type PeriodPreset = 'TODAY' | 'WEEK' | 'MONTH' | 'CUSTOM';
+type PeriodPreset = 'TODAY' | 'WEEK' | 'MONTH' | 'LAST_30' | 'CUSTOM';
 
 function toIsoDate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
@@ -30,8 +34,13 @@ function getPresetRange(preset: Exclude<PeriodPreset, 'CUSTOM'>): { start: strin
   if (preset === 'WEEK') {
     const startDate = new Date(now);
     const day = startDate.getDay();
-    const diff = day === 0 ? 6 : day - 1; // Mulai Senin
+    const diff = day === 0 ? 6 : day - 1;
     startDate.setDate(startDate.getDate() - diff);
+    return { start: toIsoDate(startDate), end };
+  }
+  if (preset === 'LAST_30') {
+    const startDate = new Date(now);
+    startDate.setDate(startDate.getDate() - 29);
     return { start: toIsoDate(startDate), end };
   }
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -39,6 +48,7 @@ function getPresetRange(preset: Exclude<PeriodPreset, 'CUSTOM'>): { start: strin
 }
 
 export function FinancePage() {
+  const navigate = useNavigate();
   const showToast = useToastStore((s) => s.showToast);
 
   const [tab, setTab] = useState<'report' | 'expense'>('report');
@@ -51,6 +61,7 @@ export function FinancePage() {
   const [users, setUsers] = useState<UserPublic[]>([]);
   const [report, setReport] = useState<FinanceReport | null>(null);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const loadReport = useCallback(async () => {
     setLoading(true);
@@ -88,46 +99,61 @@ export function FinancePage() {
     setEndDate(range.end);
   };
 
-  const handleExportCsv = async () => {
+  const handleExportExcel = async () => {
+    setExporting(true);
     try {
       const res = unwrapResult(
-        await getPosApi().exportFinanceReportCsv({
+        await getPosApi().exportFinanceReportExcel({
           startDate,
           endDate,
           cashierId: cashierId === 'ALL' ? null : Number(cashierId)
         })
       );
       if (res) {
-        showToast('Laporan Keuangan berhasil diekspor ke CSV.', 'success');
+        showToast('Laporan Keuangan berhasil disimpan ke Excel (.xlsx).', 'success');
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal mengekspor laporan.', 'error');
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan laporan Excel.', 'error');
+    } finally {
+      setExporting(false);
     }
   };
 
+  const cashierTotals = report?.byCashier.reduce(
+    (acc, c) => ({
+      txCount: acc.txCount + c.txCount,
+      cashTotal: acc.cashTotal + c.cashTotal,
+      transferTotal: acc.transferTotal + c.transferTotal,
+      grandTotal: acc.grandTotal + c.grandTotal
+    }),
+    { txCount: 0, cashTotal: 0, transferTotal: 0, grandTotal: 0 }
+  );
+
   return (
     <div className="space-y-5">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-brand-navy">Keuangan</h2>
           <p className="text-sm text-text-muted">
-            Pantau omzet bersih, HPP, pengeluaran operasional, arus kas, setoran kasir, dan laba bersih riil.
+            Ringkasan penjualan, pengeluaran toko, keuntungan bersih, dan nilai aset stok barang.
           </p>
         </div>
 
         {tab === 'report' && (
           <button
             type="button"
-            onClick={handleExportCsv}
-            className="btn-secondary inline-flex items-center gap-2 px-4 py-2 text-xs"
+            disabled={exporting}
+            onClick={handleExportExcel}
+            className="btn-secondary inline-flex items-center gap-2 px-4 py-2 text-xs disabled:opacity-60"
           >
-            <Download className="h-4 w-4" />
-            <span>Ekspor Laporan Keuangan (CSV)</span>
+            <FileSpreadsheet className="h-4 w-4" />
+            <span>{exporting ? 'Menyiapkan Excel...' : 'Ekspor Excel (.xlsx)'}</span>
           </button>
         )}
       </div>
 
-      {/* 2 Tab Bersih sesuai PRD */}
+      {/* 2 Tab Utama */}
       <div className="flex gap-2 border-b border-border-soft pb-3">
         <button
           type="button"
@@ -162,7 +188,8 @@ export function FinancePage() {
                 [
                   { key: 'TODAY', label: 'Hari Ini' },
                   { key: 'WEEK', label: 'Minggu Ini' },
-                  { key: 'MONTH', label: 'Bulan Ini' }
+                  { key: 'MONTH', label: 'Bulan Ini' },
+                  { key: 'LAST_30', label: '30 Hari' }
                 ] as const
               ).map((p) => (
                 <button
@@ -188,9 +215,7 @@ export function FinancePage() {
                   const val = e.target.value;
                   setPreset('CUSTOM');
                   setStartDate(val);
-                  if (val && endDate && val > endDate) {
-                    setEndDate(val);
-                  }
+                  if (val && endDate && val > endDate) setEndDate(val);
                 }}
                 className="input-ranum px-2.5 py-1.5 text-xs"
                 aria-label="Tanggal mulai"
@@ -203,9 +228,7 @@ export function FinancePage() {
                   const val = e.target.value;
                   setPreset('CUSTOM');
                   setEndDate(val);
-                  if (val && startDate && val < startDate) {
-                    setStartDate(val);
-                  }
+                  if (val && startDate && val < startDate) setStartDate(val);
                 }}
                 className="input-ranum px-2.5 py-1.5 text-xs"
                 aria-label="Tanggal akhir"
@@ -225,323 +248,338 @@ export function FinancePage() {
             </div>
           </div>
 
-          {cashierId !== 'ALL' && (
-            <div className="flex items-center gap-2 rounded-xl border border-brand-navy/20 bg-card px-4 py-2.5 text-xs text-text-muted">
-              <Info className="h-4 w-4 shrink-0 text-brand-navy" />
-              <span>
-                Filter <strong>Per Kasir</strong> memfilter omzet &amp; setoran kasir terpilih;
-                total <strong>Pengeluaran Operasional</strong> tetap mencerminkan seluruh biaya toko
-                pada periode ini.
-              </span>
-            </div>
-          )}
-
           {report && (
             <>
-              {/* 4 Kartu KPI Keuangan */}
+              {/* 4 Kartu Ringkasan Utama untuk Keputusan Cepat */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {/* 1. Total Penjualan */}
                 <div className="card-ranum p-4">
-                  <div className="flex items-center justify-between text-xs text-text-muted">
-                    <span>Pendapatan Penjualan Bersih</span>
-                    <ArrowUpRight className="h-4 w-4 text-accent-teal" />
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-text-muted">Total Penjualan</span>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-navy/10 text-brand-navy">
+                      <Receipt className="h-4 w-4" />
+                    </span>
                   </div>
                   <p className="mt-2 text-2xl font-extrabold text-brand-navy tabular-nums">
                     {formatRupiah(report.netSalesRevenue)}
                   </p>
-                  <p className="mt-1 text-[11px] text-text-muted tabular-nums">
-                    {report.transactionCount} transaksi • Pokok PPOB:{' '}
-                    {formatRupiah(report.ppobPrincipalVolume)}
+                  <p className="mt-1.5 text-xs text-text-muted tabular-nums">
+                    {report.transactionCount} transaksi • Modal terjual:{' '}
+                    <strong className="text-text-primary">{formatRupiah(report.totalCogs)}</strong>
                   </p>
+                  {report.ppobPrincipalVolume > 0 && (
+                    <p className="mt-0.5 text-[11px] text-text-muted tabular-nums">
+                      Tagihan titipan pelanggan: {formatRupiah(report.ppobPrincipalVolume)}
+                    </p>
+                  )}
                 </div>
 
+                {/* 2. Pengeluaran Toko */}
                 <div className="card-ranum p-4">
-                  <div className="flex items-center justify-between text-xs text-text-muted">
-                    <span>Total Pengeluaran Operasional</span>
-                    <ArrowDownRight className="h-4 w-4 text-danger" />
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-text-muted">Pengeluaran Toko</span>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-danger/10 text-danger">
+                      <Wallet className="h-4 w-4" />
+                    </span>
                   </div>
                   <p className="mt-2 text-2xl font-extrabold text-danger tabular-nums">
                     {formatRupiah(report.totalExpenses)}
                   </p>
-                  <p className="mt-1 text-[11px] text-text-muted tabular-nums">
-                    {report.stockPurchaseTotal > 0
-                      ? `Di luar Belanja Stok ${formatRupiah(report.stockPurchaseTotal)} (Arus Kas)`
-                      : 'Beban operasional murni periode ini'}
-                  </p>
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-text-muted tabular-nums">
+                      {report.operationalExpenseCount} catatan biaya rutin
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTab('expense')}
+                      className="inline-flex items-center gap-0.5 font-semibold text-brand-orange hover:underline"
+                    >
+                      <span>Rincian</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
 
-                <div className="card-ranum p-4">
-                  <div className="flex items-center justify-between text-xs text-text-muted">
-                    <span>Laba Bersih Riil</span>
-                    <TrendingUp className="h-4 w-4 text-accent-teal" />
+                {/* 3. Keuntungan Bersih */}
+                <div
+                  className={`card-ranum p-4 ${
+                    report.netProfit > 0
+                      ? 'border-accent-teal/40'
+                      : report.netProfit < 0
+                        ? 'border-danger/40'
+                        : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-text-muted">Keuntungan Bersih</span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        report.netProfit > 0
+                          ? 'bg-accent-teal/15 text-accent-teal'
+                          : report.netProfit < 0
+                            ? 'bg-danger/15 text-danger'
+                            : 'bg-subtle text-text-muted'
+                      }`}
+                    >
+                      {report.netProfit > 0
+                        ? 'Untung'
+                        : report.netProfit < 0
+                          ? 'Rugi'
+                          : report.transactionCount === 0 && report.totalExpenses === 0
+                            ? 'Belum Ada Transaksi'
+                            : 'Balik Modal'}
+                    </span>
                   </div>
                   <p
                     className={`mt-2 text-2xl font-extrabold tabular-nums ${
-                      report.netProfit >= 0 ? 'text-accent-teal' : 'text-danger'
+                      report.netProfit > 0
+                        ? 'text-accent-teal'
+                        : report.netProfit < 0
+                          ? 'text-danger'
+                          : 'text-brand-navy'
                     }`}
                   >
                     {formatRupiah(report.netProfit)}
                   </p>
-                  <p className="mt-1 text-[11px] text-text-muted tabular-nums">
-                    Laba Kotor {formatRupiah(report.grossProfit)} − Pengeluaran
+                  <p className="mt-1.5 text-xs text-text-muted">
+                    Penjualan − Modal Terjual − Pengeluaran
                   </p>
                 </div>
 
+                {/* 4. Nilai Aset Stok (Barang di Toko) */}
                 <div className="card-ranum p-4">
-                  <div className="flex items-center justify-between text-xs text-text-muted">
-                    <span>Arus Kas Bersih</span>
-                    <Wallet className="h-4 w-4 text-brand-navy" />
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-text-muted">Nilai Aset Stok</span>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-teal/15 text-accent-teal">
+                      <Package className="h-4 w-4" />
+                    </span>
                   </div>
                   <p className="mt-2 text-2xl font-extrabold text-brand-navy tabular-nums">
-                    {formatRupiah(report.cashFlow.netTotal)}
+                    {formatRupiah(report.inventoryAsset.totalValue)}
                   </p>
-                  <p className="mt-1 text-[11px] text-text-muted tabular-nums">
-                    Tunai {formatRupiah(report.cashFlow.netCash)} • QRIS/Trf{' '}
-                    {formatRupiah(report.cashFlow.netNonCash)}
-                  </p>
-                </div>
-              </div>
-
-              {/* Laba Rugi & Arus Kas */}
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                <div className="card-ranum p-5 lg:col-span-6">
-                  <h3 className="mb-3 text-base font-bold text-brand-navy">
-                    Ringkasan Laba Rugi Sederhana
-                  </h3>
-                  <div className="divide-y divide-border-soft text-sm">
-                    <div className="flex justify-between py-2">
-                      <span className="text-text-muted">Pendapatan Penjualan Barang &amp; Jasa</span>
-                      <span className="font-semibold tabular-nums">
-                        {formatRupiah(report.regularSalesRevenue)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between py-2">
-                      <span className="text-text-muted">Pendapatan Jasa / Admin PPOB</span>
-                      <span className="font-semibold tabular-nums">
-                        {formatRupiah(report.ppobAdminRevenue)}
-                      </span>
-                    </div>
-                    {report.totalDiscount > 0 && (
-                      <div className="flex justify-between py-2">
-                        <span className="text-text-muted">Diskon Transaksi</span>
-                        <span className="font-semibold text-danger tabular-nums">
-                          -{formatRupiah(report.totalDiscount)}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex justify-between py-2">
-                      <span className="text-text-muted">Harga Pokok Penjualan (Modal Terjual)</span>
-                      <span className="font-semibold text-danger tabular-nums">
-                        -{formatRupiah(report.totalCogs)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between bg-subtle/50 px-2 py-2.5 font-bold">
-                      <span>Laba Kotor</span>
-                      <span className="text-brand-navy tabular-nums">
-                        {formatRupiah(report.grossProfit)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between py-2">
-                      <span className="text-text-muted">Biaya Operasional Toko</span>
-                      <span className="font-semibold text-danger tabular-nums">
-                        -{formatRupiah(report.totalExpenses)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between bg-canvas px-2 py-3 text-base font-extrabold">
-                      <span className="text-brand-navy">Laba Bersih Riil</span>
-                      <span
-                        className={`tabular-nums ${
-                          report.netProfit >= 0 ? 'text-accent-teal' : 'text-danger'
-                        }`}
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-xs">
+                    <span className="text-text-muted tabular-nums">
+                      {report.inventoryAsset.trackedProducts} barang aktif di toko
+                    </span>
+                    {report.inventoryAsset.lowStockCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/products')}
+                        className="inline-flex items-center gap-1 rounded-full bg-brand-orange/15 px-2 py-0.5 text-[11px] font-bold text-brand-orange hover:bg-brand-orange/25"
                       >
-                        {formatRupiah(report.netProfit)}
+                        <AlertTriangle className="h-3 w-3" />
+                        <span>{report.inventoryAsset.lowStockCount} menipis</span>
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent-teal">
+                        <TrendingUp className="h-3 w-3" />
+                        <span>Stok aman</span>
                       </span>
-                    </div>
-                    {report.stockPurchaseTotal > 0 && (
-                      <div className="flex items-center justify-between gap-2 pt-2.5 text-xs text-text-muted">
-                        <span>
-                          Info: Belanja / Kulakan Stok (Aset Persediaan • masuk Arus Kas)
-                        </span>
-                        <span className="font-semibold text-brand-navy tabular-nums">
-                          {formatRupiah(report.stockPurchaseTotal)}
-                        </span>
-                      </div>
                     )}
-                  </div>
-                </div>
-
-                <div className="card-ranum p-5 lg:col-span-6">
-                  <h3 className="mb-3 text-base font-bold text-brand-navy">
-                    Rincian Arus Kas per Metode Bayar
-                  </h3>
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-border-soft bg-subtle text-text-muted">
-                          <th className="px-3 py-2">Metode</th>
-                          <th className="px-3 py-2 text-right">Uang Masuk</th>
-                          <th className="px-3 py-2 text-right">Pengeluaran</th>
-                          <th className="px-3 py-2 text-right">Saldo Bersih</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border-soft tabular-nums">
-                        <tr>
-                          <td className="px-3 py-2.5 font-semibold">Tunai</td>
-                          <td className="px-3 py-2.5 text-right text-accent-teal">
-                            {formatRupiah(report.cashFlow.inCash)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right text-danger">
-                            {formatRupiah(report.cashFlow.outCash)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-bold text-brand-navy">
-                            {formatRupiah(report.cashFlow.netCash)}
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="px-3 py-2.5 font-semibold">QRIS</td>
-                          <td className="px-3 py-2.5 text-right text-accent-teal">
-                            {formatRupiah(report.cashFlow.inQris)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right text-text-muted">Rp0</td>
-                          <td className="px-3 py-2.5 text-right font-bold text-brand-navy">
-                            {formatRupiah(report.cashFlow.inQris)}
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="px-3 py-2.5 font-semibold">Transfer Bank</td>
-                          <td className="px-3 py-2.5 text-right text-accent-teal">
-                            {formatRupiah(report.cashFlow.inTransfer)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right text-danger">
-                            {formatRupiah(report.cashFlow.outTransfer)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-bold text-brand-navy">
-                            {formatRupiah(report.cashFlow.inTransfer - report.cashFlow.outTransfer)}
-                          </td>
-                        </tr>
-                        <tr className="bg-subtle/60 font-bold">
-                          <td className="px-3 py-2.5">Total</td>
-                          <td className="px-3 py-2.5 text-right text-accent-teal">
-                            {formatRupiah(report.cashFlow.totalIn)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right text-danger">
-                            {formatRupiah(report.cashFlow.totalOut)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right text-brand-navy">
-                            {formatRupiah(report.cashFlow.netTotal)}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <h4 className="mb-2 mt-5 text-sm font-bold text-brand-navy">Setoran per Kasir</h4>
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-border-soft bg-subtle text-text-muted">
-                          <th className="px-2.5 py-2">Kasir</th>
-                          <th className="px-2.5 py-2 text-right">Transaksi</th>
-                          <th className="px-2.5 py-2 text-right">Tunai</th>
-                          <th className="px-2.5 py-2 text-right">QRIS / Transfer</th>
-                          <th className="px-2.5 py-2 text-right">Total</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border-soft tabular-nums">
-                        {report.byCashier.map((c) => (
-                          <tr key={`${c.userId ?? 'null'}-${c.cashierName}`}>
-                            <td className="px-2.5 py-2 font-semibold">{c.cashierName}</td>
-                            <td className="px-2.5 py-2 text-right">{c.txCount}</td>
-                            <td className="px-2.5 py-2 text-right">{formatRupiah(c.cashTotal)}</td>
-                            <td className="px-2.5 py-2 text-right">
-                              {formatRupiah(c.qrisTotal + c.transferTotal)}
-                            </td>
-                            <td className="px-2.5 py-2 text-right font-bold text-brand-navy">
-                              {formatRupiah(c.grandTotal)}
-                            </td>
-                          </tr>
-                        ))}
-                        {report.byCashier.length === 0 && (
-                          <tr>
-                            <td colSpan={5} className="px-3 py-4 text-center text-text-muted">
-                              Belum ada transaksi pada periode ini.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
                   </div>
                 </div>
               </div>
 
-              {/* Ringkasan per Kategori & Top 10 Terlaris */}
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                <div className="card-ranum p-5 lg:col-span-6">
-                  <h3 className="mb-3 text-base font-bold text-brand-navy">Ringkasan per Kategori</h3>
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-border-soft bg-subtle text-text-muted">
-                          <th className="px-3 py-2">Kategori</th>
-                          <th className="px-3 py-2 text-right">Jumlah</th>
-                          <th className="px-3 py-2 text-right">Pendapatan</th>
-                          <th className="px-3 py-2 text-right">Laba</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border-soft tabular-nums">
-                        {report.byCategory.map((cat) => (
-                          <tr key={cat.categoryName}>
-                            <td className="px-3 py-2 font-semibold">{cat.categoryName}</td>
-                            <td className="px-3 py-2 text-right">{cat.itemCount}</td>
-                            <td className="px-3 py-2 text-right">{formatRupiah(cat.revenue)}</td>
-                            <td className="px-3 py-2 text-right font-bold text-accent-teal">
-                              {formatRupiah(cat.profit)}
-                            </td>
-                          </tr>
-                        ))}
-                        {report.byCategory.length === 0 && (
-                          <tr>
-                            <td colSpan={4} className="px-3 py-4 text-center text-text-muted">
-                              Belum ada data penjualan.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
+              {/* Blok 2: Uang Masuk & Setoran Kasir */}
+              <div className="card-ranum p-5">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-bold text-brand-navy">
+                      Uang Masuk &amp; Setoran Kasir
+                    </h3>
+                    <p className="text-xs text-text-muted">
+                      Cocokkan uang di laci kasir dan mutasi rekening bank pada periode ini.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2.5">
+                    <div className="flex items-center gap-2.5 rounded-xl border border-border-soft bg-subtle/60 px-3.5 py-2">
+                      <Banknote className="h-4 w-4 text-accent-teal" />
+                      <div className="text-xs">
+                        <span className="text-text-muted">Tunai: </span>
+                        <strong className="text-sm text-brand-navy tabular-nums">
+                          {formatRupiah(report.paymentReceived.cash)}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5 rounded-xl border border-border-soft bg-subtle/60 px-3.5 py-2">
+                      <Landmark className="h-4 w-4 text-brand-navy" />
+                      <div className="text-xs">
+                        <span className="text-text-muted">Transfer Bank: </span>
+                        <strong className="text-sm text-brand-navy tabular-nums">
+                          {formatRupiah(report.paymentReceived.transfer)}
+                        </strong>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-border-soft bg-subtle font-semibold text-text-muted">
+                        <th className="px-3.5 py-2.5">Nama Kasir</th>
+                        <th className="px-3.5 py-2.5 text-right">Transaksi</th>
+                        <th className="px-3.5 py-2.5 text-right">Tunai</th>
+                        <th className="px-3.5 py-2.5 text-right">Transfer Bank</th>
+                        <th className="px-3.5 py-2.5 text-right">Total Setoran</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-soft tabular-nums">
+                      {report.byCashier.map((c) => (
+                        <tr
+                          key={`${c.userId ?? 'null'}-${c.cashierName}`}
+                          className="hover:bg-subtle/40"
+                        >
+                          <td className="px-3.5 py-2.5 font-semibold text-text-primary">
+                            {c.cashierName}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right text-text-muted">{c.txCount}</td>
+                          <td className="px-3.5 py-2.5 text-right font-medium text-text-primary">
+                            {formatRupiah(c.cashTotal)}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-medium text-text-primary">
+                            {formatRupiah(c.transferTotal)}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-bold text-brand-navy">
+                            {formatRupiah(c.grandTotal)}
+                          </td>
+                        </tr>
+                      ))}
+                      {report.byCashier.length > 1 && cashierTotals && (
+                        <tr className="bg-subtle/70 font-bold">
+                          <td className="px-3.5 py-2.5 text-brand-navy">Total Semua Kasir</td>
+                          <td className="px-3.5 py-2.5 text-right">{cashierTotals.txCount}</td>
+                          <td className="px-3.5 py-2.5 text-right">
+                            {formatRupiah(cashierTotals.cashTotal)}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right">
+                            {formatRupiah(cashierTotals.transferTotal)}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right text-brand-navy">
+                            {formatRupiah(cashierTotals.grandTotal)}
+                          </td>
+                        </tr>
+                      )}
+                      {report.byCashier.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="px-3.5 py-6 text-center text-text-muted">
+                            Belum ada transaksi penjualan pada periode ini.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Blok 3: Produk Terlaris & Penjualan per Kategori */}
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                {/* Kiri: Produk & Layanan Terlaris */}
                 <div className="card-ranum p-5 lg:col-span-6">
-                  <h3 className="mb-3 text-base font-bold text-brand-navy">
-                    10 Produk / Jasa Terlaris
-                  </h3>
+                  <div className="mb-3">
+                    <h3 className="text-base font-bold text-brand-navy">
+                      10 Produk &amp; Layanan Terlaris
+                    </h3>
+                    <p className="text-xs text-text-muted">
+                      Barang atau jasa yang paling sering dibeli pelanggan.
+                    </p>
+                  </div>
+
                   <div className="overflow-x-auto">
                     <table className="w-full border-collapse text-left text-xs">
                       <thead>
-                        <tr className="border-b border-border-soft bg-subtle text-text-muted">
-                          <th className="px-3 py-2">Item</th>
-                          <th className="px-3 py-2 text-right">Jumlah</th>
-                          <th className="px-3 py-2 text-right">Pendapatan</th>
-                          <th className="px-3 py-2 text-right">Laba</th>
+                        <tr className="border-b border-border-soft bg-subtle font-semibold text-text-muted">
+                          <th className="px-3 py-2.5">Nama Barang / Layanan</th>
+                          <th className="px-3 py-2.5 text-right">Terjual</th>
+                          <th className="px-3 py-2.5 text-right">Penjualan</th>
+                          <th className="px-3 py-2.5 text-right">Untung</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border-soft tabular-nums">
-                        {report.topProducts.map((item) => (
-                          <tr key={`${item.itemName}-${item.categoryName}`}>
-                            <td className="px-3 py-2">
-                              <p className="font-semibold text-text-primary">{item.itemName}</p>
-                              <p className="text-[10px] text-text-muted">{item.categoryName}</p>
+                        {report.topProducts.map((item, idx) => (
+                          <tr
+                            key={`${item.itemName}-${item.categoryName}`}
+                            className="hover:bg-subtle/40"
+                          >
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                                    idx === 0
+                                      ? 'bg-brand-orange text-white'
+                                      : idx < 3
+                                        ? 'bg-brand-navy/15 text-brand-navy'
+                                        : 'bg-subtle text-text-muted'
+                                  }`}
+                                >
+                                  {idx + 1}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="truncate font-semibold text-text-primary">
+                                    {item.itemName}
+                                  </p>
+                                  <p className="text-[10px] text-text-muted">{item.categoryName}</p>
+                                </div>
+                              </div>
                             </td>
-                            <td className="px-3 py-2 text-right font-semibold">{item.totalQty}</td>
-                            <td className="px-3 py-2 text-right">{formatRupiah(item.totalRevenue)}</td>
-                            <td className="px-3 py-2 text-right font-bold text-accent-teal">
+                            <td className="px-3 py-2.5 text-right font-semibold">{item.totalQty}</td>
+                            <td className="px-3 py-2.5 text-right">
+                              {formatRupiah(item.totalRevenue)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-bold text-accent-teal">
                               {formatRupiah(item.totalProfit)}
                             </td>
                           </tr>
                         ))}
                         {report.topProducts.length === 0 && (
                           <tr>
-                            <td colSpan={4} className="px-3 py-4 text-center text-text-muted">
-                              Belum ada data penjualan.
+                            <td colSpan={4} className="px-3 py-6 text-center text-text-muted">
+                              Belum ada penjualan pada periode ini.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Kanan: Penjualan per Kategori */}
+                <div className="card-ranum p-5 lg:col-span-6">
+                  <div className="mb-3">
+                    <h3 className="text-base font-bold text-brand-navy">Penjualan per Kategori</h3>
+                    <p className="text-xs text-text-muted">
+                      Perbandingan hasil penjualan dan keuntungan tiap kategori toko.
+                    </p>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-border-soft bg-subtle font-semibold text-text-muted">
+                          <th className="px-3 py-2.5">Kategori</th>
+                          <th className="px-3 py-2.5 text-right">Terjual</th>
+                          <th className="px-3 py-2.5 text-right">Penjualan</th>
+                          <th className="px-3 py-2.5 text-right">Untung</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border-soft tabular-nums">
+                        {report.byCategory.map((cat) => (
+                          <tr key={cat.categoryName} className="hover:bg-subtle/40">
+                            <td className="px-3 py-2.5 font-semibold text-text-primary">
+                              {cat.categoryName}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-medium">{cat.itemCount}</td>
+                            <td className="px-3 py-2.5 text-right">{formatRupiah(cat.revenue)}</td>
+                            <td className="px-3 py-2.5 text-right font-bold text-accent-teal">
+                              {formatRupiah(cat.profit)}
+                            </td>
+                          </tr>
+                        ))}
+                        {report.byCategory.length === 0 && (
+                          <tr>
+                            <td colSpan={4} className="px-3 py-6 text-center text-text-muted">
+                              Belum ada penjualan pada periode ini.
                             </td>
                           </tr>
                         )}

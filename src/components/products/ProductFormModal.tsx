@@ -215,7 +215,7 @@ export function ProductFormModal({
               {editingProduct ? 'Edit Produk / Layanan' : 'Tambah Produk / Layanan Baru'}
             </h3>
             <p className="text-xs text-text-muted">
-              Atur modal, mode margin otomatis, dan pelacakan stok barang.
+              Atur harga modal, keuntungan otomatis, dan pencatatan stok barang.
             </p>
           </div>
           <button
@@ -341,13 +341,13 @@ export function ProductFormModal({
           <div className="rounded-xl border border-border-soft bg-subtle/60 p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-bold uppercase tracking-wide text-brand-navy">
-                Pengaturan Harga &amp; Margin
+                Pengaturan Harga &amp; Keuntungan
               </p>
               <div className="flex gap-1.5">
                 {(
                   [
-                    { key: 'PERCENT', label: 'Margin %' },
-                    { key: 'FIXED', label: 'Margin Rp' },
+                    { key: 'PERCENT', label: 'Untung %' },
+                    { key: 'FIXED', label: 'Untung Rp' },
                     { key: 'MANUAL', label: 'Harga Manual' }
                   ] as const
                 ).map((mode) => (
@@ -390,7 +390,7 @@ export function ProductFormModal({
               {marginType !== 'MANUAL' ? (
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-text-primary">
-                    {marginType === 'PERCENT' ? 'Target Margin (%)' : 'Untung Nominal (Rp)'}
+                    {marginType === 'PERCENT' ? 'Target Untung (%)' : 'Untung per Barang (Rp)'}
                   </label>
                   <NumberInput
                     min={0}
@@ -455,11 +455,11 @@ export function ProductFormModal({
 
             {editingProduct && trackStock && editingProduct.stock > 0 && (
               <p className="mt-2.5 rounded-lg border border-border-soft bg-card px-3 py-2 text-[11px] leading-relaxed text-text-muted tabular-nums">
-                Stok aktif di gudang saat ini:{' '}
+                Stok tersedia saat ini:{' '}
                 <strong className="text-brand-navy">
                   {editingProduct.stock} {unit}
                 </strong>{' '}
-                dengan total aset FIFO{' '}
+                dengan nilai aset barang{' '}
                 <strong className="text-accent-teal">
                   {formatRupiah(
                     editingProduct.stock_asset_value ??
@@ -468,8 +468,8 @@ export function ProductFormModal({
                 </strong>{' '}
                 (rata-rata{' '}
                 {formatRupiah(editingProduct.avg_cost_price ?? editingProduct.cost_price)}/{unit}).
-                Mengubah modal acuan di atas hanya mengatur target harga jual &amp; tidak menimpa
-                modal batch stok yang sudah tersimpan.
+                Mengubah harga modal di atas hanya mengatur harga jual berikutnya dan tidak mengubah
+                harga beli stok yang sudah ada.
               </p>
             )}
           </div>

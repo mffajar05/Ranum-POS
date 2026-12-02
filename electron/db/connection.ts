@@ -70,6 +70,9 @@ function runSafeMigrations(db: DatabaseSync): void {
     );
   }
 
+  // Penyederhanaan metode pembayaran: konversi transaksi historis QRIS → TRANSFER secara aman
+  db.exec(`UPDATE transactions SET payment_method = 'TRANSFER' WHERE payment_method = 'QRIS';`);
+
   // Migrasi stok produk lama ke stock_batches (FIFO) secara idempoten + merekonstruksi histori stock_logs bila tersedia
   migrateLegacyStockBatches(db);
 }

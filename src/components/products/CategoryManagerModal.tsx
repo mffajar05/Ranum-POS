@@ -151,8 +151,8 @@ export function CategoryManagerModal({
 
   const formatMarginLabel = (cat: Category) => {
     if (cat.default_margin_type === 'MANUAL') return 'Harga Manual';
-    if (cat.default_margin_type === 'PERCENT') return `Margin ${cat.default_margin_value}%`;
-    return `Margin ${formatRupiah(cat.default_margin_value)}`;
+    if (cat.default_margin_type === 'PERCENT') return `Untung ${cat.default_margin_value}%`;
+    return `Untung ${formatRupiah(cat.default_margin_value)}`;
   };
 
   return (
@@ -245,7 +245,7 @@ export function CategoryManagerModal({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-text-primary">
-                  Mode Margin Bawaan
+                  Cara Hitung Untung
                 </label>
                 <select
                   value={defaultMarginType}
@@ -256,8 +256,8 @@ export function CategoryManagerModal({
                   }}
                   className="input-ranum w-full bg-card px-2.5 py-2 text-xs"
                 >
-                  <option value="PERCENT">Margin Persen (%)</option>
-                  <option value="FIXED">Margin Nominal (Rp)</option>
+                  <option value="PERCENT">Untung Persen (%)</option>
+                  <option value="FIXED">Untung Rupiah (Rp)</option>
                   <option value="MANUAL">Harga Manual</option>
                 </select>
               </div>

@@ -146,12 +146,8 @@ export function checkoutTransaction(
     throw new Error('Keranjang belanja masih kosong.');
   }
 
-  if (
-    input.paymentMethod !== 'CASH' &&
-    input.paymentMethod !== 'QRIS' &&
-    input.paymentMethod !== 'TRANSFER'
-  ) {
-    throw new Error('Metode pembayaran tidak valid.');
+  if (input.paymentMethod !== 'CASH' && input.paymentMethod !== 'TRANSFER') {
+    throw new Error('Metode pembayaran tidak valid. Gunakan Tunai atau Transfer Bank.');
   }
 
   const settings = getStoreSettings(db);

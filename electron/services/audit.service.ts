@@ -87,37 +87,3 @@ export function listActivityLogs(
   `);
   return stmt.all(...params) as unknown as ActivityLog[];
 }
-
-function escapeCsvCell(value: string | number | null | undefined): string {
-  const str = value === null || value === undefined ? '' : String(value);
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-export function buildActivityLogsCsv(logs: ActivityLog[]): string {
-  const headers = [
-    'ID',
-    'Waktu',
-    'Pengguna',
-    'Peran',
-    'Jenis Aktivitas',
-    'Entitas',
-    'ID Entitas',
-    'Ringkasan'
-  ];
-
-  const rows = logs.map((l) => [
-    l.id,
-    l.created_at,
-    l.user_name,
-    l.user_role,
-    l.action_type,
-    l.entity_type,
-    l.entity_id ?? '',
-    l.summary
-  ]);
-
-  return `\uFEFF${[headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')}`;
-}

@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Layers, Sparkles, Truck, X } from 'lucide-react';
+import { AlertTriangle, Package, Sparkles, Truck, X } from 'lucide-react';
 import type {
-  ExpensePaymentMethod,
   OwnerProduct,
   ProductSupplierComparison,
   StockMovementInput,
@@ -47,8 +46,6 @@ export function StockMovementModal({
   const [updateSellPrice, setUpdateSellPrice] = useState(false);
   const [userTouchedSellToggle, setUserTouchedSellToggle] = useState(false);
   const [manualNewSellPrice, setManualNewSellPrice] = useState<number>(0);
-  const [recordAsExpense, setRecordAsExpense] = useState(false);
-  const [expensePaymentMethod, setExpensePaymentMethod] = useState<ExpensePaymentMethod>('CASH');
   const [submitting, setSubmitting] = useState(false);
   const [pendingInput, setPendingInput] = useState<StockMovementInput | null>(null);
 
@@ -91,8 +88,6 @@ export function StockMovementModal({
     setUserTouchedSellToggle(false);
     setUpdateSellPrice(computeAutoSellFlag(first, initialBuyPrice));
     setManualNewSellPrice(first?.sell_price ?? 0);
-    setRecordAsExpense(false);
-    setExpensePaymentMethod('CASH');
   }, [isOpen, mode, trackedProducts, suppliers, comparisons]);
 
   useEffect(() => {
@@ -108,10 +103,10 @@ export function StockMovementModal({
 
   const title =
     mode === 'RESTOCK'
-      ? 'Catat Stok Masuk (Restok / Batch FIFO)'
+      ? 'Tambah Stok Masuk (Belanja Barang)'
       : mode === 'OUT'
-        ? 'Catat Stok Keluar Non-Penjualan'
-        : 'Opname / Penyesuaian Stok Fisik';
+        ? 'Catat Stok Keluar'
+        : 'Sesuaikan Jumlah Stok di Rak';
 
   const handleProductChange = (id: number) => {
     setProductId(id);
@@ -157,7 +152,7 @@ export function StockMovementModal({
       : selectedProduct.sell_price
     : 0;
 
-  const estimatedExpense = mode === 'RESTOCK' ? Math.max(0, quantity * buyPrice) : 0;
+  const addedAssetAmount = mode === 'RESTOCK' ? Math.max(0, quantity * buyPrice) : 0;
   const restockMissingSupplier =
     mode === 'RESTOCK' && (activeSuppliers.length === 0 || supplierId === '');
 
@@ -169,7 +164,7 @@ export function StockMovementModal({
         : quantity
     : 0;
 
-  // Simulasi nilai aset FIFO sesudah restok
+  // Hitungan nilai aset barang sesudah stok masuk
   const currentAssetValue = selectedProduct
     ? (selectedProduct.stock_asset_value ??
       Math.max(0, selectedProduct.stock) * selectedProduct.cost_price)
@@ -201,9 +196,7 @@ export function StockMovementModal({
       buyPrice: mode === 'RESTOCK' ? buyPrice : null,
       newCostPrice: mode === 'RESTOCK' ? buyPrice : null,
       updateSellPrice: mode === 'RESTOCK' ? updateSellPrice : false,
-      newSellPrice: mode === 'RESTOCK' && updateSellPrice ? projectedSellPrice : null,
-      recordAsExpense: mode === 'RESTOCK' ? recordAsExpense : false,
-      expensePaymentMethod
+      newSellPrice: mode === 'RESTOCK' && updateSellPrice ? projectedSellPrice : null
     });
   };
 
@@ -241,7 +234,7 @@ export function StockMovementModal({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-semibold text-text-primary">
-              Pilih Produk / Barang *
+              Pilih Barang *
             </label>
             <select
               required
@@ -261,7 +254,7 @@ export function StockMovementModal({
             <div className="space-y-2">
               <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-text-primary">
                 <Truck className="h-3.5 w-3.5 text-brand-orange" />
-                <span>Asal Supplier *</span>
+                <span>Dibeli dari Supplier *</span>
               </label>
 
               {activeSuppliers.length === 0 ? (
@@ -269,12 +262,9 @@ export function StockMovementModal({
                   <div className="flex items-start gap-2">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-brand-orange" />
                     <div className="flex-1">
-                      <p className="font-bold text-brand-navy">
-                        Supplier Wajib Diisi untuk Restok Masuk
-                      </p>
+                      <p className="font-bold text-brand-navy">Belum Ada Data Supplier</p>
                       <p className="mt-0.5 text-text-muted">
-                        Belum ada supplier aktif yang terdaftar. Tambahkan data supplier terlebih
-                        dahulu agar asal belanja &amp; perbandingan harga tercatat.
+                        Tambahkan nama supplier terlebih dahulu agar riwayat harga beli tercatat rapi.
                       </p>
                       {onJumpToSuppliers && (
                         <button
@@ -353,7 +343,7 @@ export function StockMovementModal({
                               }}
                               className="rounded-md bg-accent-teal/20 px-2 py-0.5 font-semibold text-accent-teal hover:bg-accent-teal/30"
                             >
-                              Gunakan Harga Ini
+                              Pakai Harga Ini
                             </button>
                           )}
                         </div>
@@ -380,7 +370,7 @@ export function StockMovementModal({
                       : 'border-border-soft bg-subtle text-text-primary'
                   }`}
                 >
-                  Pakai Sendiri (Operasional)
+                  Dipakai Sendiri di Toko
                 </button>
                 <button
                   type="button"
@@ -401,8 +391,8 @@ export function StockMovementModal({
             <div>
               <label className="mb-1 block text-xs font-semibold text-text-primary">
                 {mode === 'ADJUSTMENT'
-                  ? `Jumlah Stok Fisik Aktual di Rak (${selectedProduct?.unit ?? 'pcs'}) *`
-                  : `Jumlah (${selectedProduct?.unit ?? 'pcs'}) *`}
+                  ? `Jumlah Barang Nyata di Rak (${selectedProduct?.unit ?? 'pcs'}) *`
+                  : `Jumlah Masuk / Keluar (${selectedProduct?.unit ?? 'pcs'}) *`}
               </label>
               <NumberInput
                 required
@@ -419,7 +409,7 @@ export function StockMovementModal({
               />
               {selectedProduct && mode === 'ADJUSTMENT' && (
                 <p className="mt-1 text-xs text-text-muted tabular-nums">
-                  Stok tercatat: {selectedProduct.stock} → Selisih:{' '}
+                  Tercatat di sistem: {selectedProduct.stock} → Selisih:{' '}
                   <strong>
                     {quantity - selectedProduct.stock >= 0
                       ? `+${quantity - selectedProduct.stock}`
@@ -432,7 +422,7 @@ export function StockMovementModal({
             {mode === 'RESTOCK' && (
               <div>
                 <label className="mb-1 block text-xs font-semibold text-text-primary">
-                  Harga Beli Satuan Nota (Rp) *
+                  Harga Beli Satuan (Rp) *
                 </label>
                 <NumberInput
                   required
@@ -449,37 +439,34 @@ export function StockMovementModal({
 
           {mode === 'RESTOCK' && selectedProduct && (
             <div className="space-y-3 rounded-xl border border-border-soft bg-subtle/60 p-3.5">
-              {/* Preview Lapisan Batch FIFO */}
+              {/* Ringkasan Penambahan Aset Stok */}
               <div className="rounded-lg border border-border-soft bg-card p-3 text-xs">
                 <div className="flex items-center gap-1.5 font-bold text-brand-navy">
-                  <Layers className="h-3.5 w-3.5 text-brand-orange" />
-                  <span>Simulasi Batch Stok FIFO</span>
+                  <Package className="h-3.5 w-3.5 text-accent-teal" />
+                  <span>Penambahan Nilai Aset Stok</span>
                 </div>
                 <p className="mt-1 text-[11px] leading-relaxed text-text-muted tabular-nums">
-                  Batch baru:{' '}
+                  Belanja barang:{' '}
                   <strong className="text-text-primary">
                     +{quantity} {selectedProduct.unit} × {formatRupiah(buyPrice)} ={' '}
-                    {formatRupiah(estimatedExpense)}
+                    {formatRupiah(addedAssetAmount)}
                   </strong>
-                  . Nilai aset produk:{' '}
+                  . Nilai aset barang ini bertambah{' '}
                   <strong className="text-accent-teal">
                     {formatRupiah(currentAssetValue)} → {formatRupiah(projectedAssetValue)}
                   </strong>{' '}
-                  (rata-rata {formatRupiah(projectedAvgCost)}/{selectedProduct.unit}). Stok lama (
-                  {Math.max(0, selectedProduct.stock)} {selectedProduct.unit}) tidak ditimpa dan
-                  dipotong lebih dulu saat terjual.
+                  (modal rata-rata {formatRupiah(projectedAvgCost)}/{selectedProduct.unit}).
                 </p>
               </div>
 
-              {/* Kebijakan Harga Jual Katalog */}
+              {/* Penyesuaian Harga Jual */}
               <div className="space-y-2 border-t border-border-soft pt-2.5">
                 {isCheaperThanRef && (
                   <p className="rounded-lg bg-accent-teal/10 px-2.5 py-1.5 text-[11px] text-accent-teal">
                     Harga beli lebih hemat{' '}
-                    <strong>{formatRupiah(refCost - buyPrice)}</strong>/{selectedProduct.unit} dari
-                    modal acuan ({formatRupiah(refCost)}). Harga jual katalog tetap dipertahankan di{' '}
-                    <strong>{formatRupiah(selectedProduct.sell_price)}</strong> agar stabil &amp;
-                    menambah margin.
+                    <strong>{formatRupiah(refCost - buyPrice)}</strong>/{selectedProduct.unit}.
+                    Harga jual tetap di{' '}
+                    <strong>{formatRupiah(selectedProduct.sell_price)}</strong> agar keuntungan bertambah.
                   </p>
                 )}
 
@@ -492,8 +479,8 @@ export function StockMovementModal({
                     }`}
                   >
                     {isBuyAboveCurrentSell
-                      ? `Perhatian: Harga beli nota (${formatRupiah(buyPrice)}) mencapai/melebihi Harga Jual saat ini (${formatRupiah(selectedProduct.sell_price)})!`
-                      : `Harga beli naik dari modal acuan (${formatRupiah(refCost)} → ${formatRupiah(buyPrice)}).`}
+                      ? `Perhatian: Harga beli (${formatRupiah(buyPrice)}) mencapai atau melebihi Harga Jual saat ini (${formatRupiah(selectedProduct.sell_price)})!`
+                      : `Harga beli naik dari modal sebelumnya (${formatRupiah(refCost)} → ${formatRupiah(buyPrice)}).`}
                   </p>
                 )}
 
@@ -508,7 +495,7 @@ export function StockMovementModal({
                     className="h-4 w-4 accent-brand-orange"
                   />
                   <span>
-                    Sesuaikan Harga Jual Katalog
+                    Ikut sesuaikan Harga Jual
                     {selectedProduct.margin_type !== 'MANUAL' && (
                       <span className="ml-1 font-bold text-brand-navy tabular-nums">
                         ({formatRupiah(selectedProduct.sell_price)} →{' '}
@@ -521,7 +508,7 @@ export function StockMovementModal({
                 {updateSellPrice && selectedProduct.margin_type === 'MANUAL' && (
                   <div>
                     <label className="mb-1 block text-xs text-text-muted">
-                      Harga Jual Katalog Baru (Rp)
+                      Harga Jual Baru (Rp)
                     </label>
                     <NumberInput
                       min={0}
@@ -531,47 +518,6 @@ export function StockMovementModal({
                       placeholder="0"
                       className="input-ranum w-full bg-card px-3 py-1.5 text-sm font-semibold tabular-nums"
                     />
-                  </div>
-                )}
-              </div>
-
-              {/* Opsi Kas Keluar Belanja Stok */}
-              <div className="border-t border-border-soft pt-2.5">
-                <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-text-primary">
-                  <input
-                    type="checkbox"
-                    checked={recordAsExpense}
-                    onChange={(e) => setRecordAsExpense(e.target.checked)}
-                    className="h-4 w-4 accent-brand-orange"
-                  />
-                  <span>
-                    Catat otomatis ke Arus Kas Belanja Stok (
-                    <span className="tabular-nums text-brand-navy">
-                      {formatRupiah(estimatedExpense)}
-                    </span>
-                    )
-                  </span>
-                </label>
-                <p className="ml-6 mt-0.5 text-[11px] text-text-muted">
-                  Memotong Arus Kas sesuai metode bayar tanpa memotong Laba Bersih dua kali.
-                </p>
-
-                {recordAsExpense && (
-                  <div className="ml-6 mt-2 flex gap-2">
-                    {(['CASH', 'TRANSFER'] as const).map((method) => (
-                      <button
-                        key={method}
-                        type="button"
-                        onClick={() => setExpensePaymentMethod(method)}
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                          expensePaymentMethod === method
-                            ? 'border-brand-navy bg-brand-navy text-white'
-                            : 'border-border-soft bg-card text-text-primary'
-                        }`}
-                      >
-                        {method === 'CASH' ? 'Bayar Tunai' : 'Bayar Transfer'}
-                      </button>
-                    ))}
                   </div>
                 )}
               </div>
@@ -590,10 +536,10 @@ export function StockMovementModal({
               onChange={(e) => setNote(e.target.value)}
               placeholder={
                 mode === 'RESTOCK'
-                  ? 'Contoh: No. Nota #INV-012 / beli 1 dus'
+                  ? 'Contoh: Nota #012 / beli 1 dus'
                   : mode === 'OUT'
-                    ? 'Contoh: 1 rim HVS dipakai mesin print'
-                    : 'Contoh: Hasil hitung fisik rak bulanan'
+                    ? 'Contoh: 1 rim kertas dipakai mesin print toko'
+                    : 'Contoh: Hasil hitung ulang stok di rak'
               }
               className="input-ranum w-full px-3 py-2 text-sm"
             />
@@ -612,7 +558,7 @@ export function StockMovementModal({
               disabled={submitting || restockMissingSupplier}
               className="btn-primary px-5 py-2 text-sm"
             >
-              {submitting ? 'Menyimpan...' : 'Simpan Mutasi'}
+              {submitting ? 'Menyimpan...' : 'Simpan Perubahan Stok'}
             </button>
           </div>
         </form>
@@ -620,42 +566,39 @@ export function StockMovementModal({
 
       <ConfirmDialog
         isOpen={Boolean(pendingInput)}
-        title="Konfirmasi Mutasi Stok"
-        description="Perubahan jumlah stok & lapisan batch FIFO akan langsung disimpan dan tercatat di Kartu Stok serta Log Aktivitas."
+        title="Simpan Perubahan Stok?"
+        description="Perubahan jumlah stok dan nilai aset barang akan langsung disimpan ke Kartu Stok."
         details={
           selectedProduct && pendingInput
             ? [
-                { label: 'Produk', value: selectedProduct.name },
+                { label: 'Barang', value: selectedProduct.name },
                 ...(selectedSupplier
-                  ? [{ label: 'Asal Supplier', value: selectedSupplier.name }]
+                  ? [{ label: 'Supplier', value: selectedSupplier.name }]
                   : []),
                 {
-                  label: 'Perubahan Stok',
+                  label: 'Jumlah Stok',
                   value: `${selectedProduct.stock} → ${projectedAfter} ${selectedProduct.unit}`
                 },
                 ...(mode === 'RESTOCK'
                   ? [
                       {
-                        label: 'Batch FIFO Baru',
-                        value: `+${quantity} ${selectedProduct.unit} × ${formatRupiah(buyPrice)} (${formatRupiah(estimatedExpense)})`
+                        label: 'Tambahan Aset Barang',
+                        value: `+${quantity} ${selectedProduct.unit} × ${formatRupiah(buyPrice)} (${formatRupiah(addedAssetAmount)})`
                       },
                       {
-                        label: 'Harga Jual Katalog',
+                        label: 'Harga Jual',
                         value: pendingInput.updateSellPrice
                           ? `${formatRupiah(selectedProduct.sell_price)} → ${formatRupiah(projectedSellPrice)}`
                           : `Tetap ${formatRupiah(selectedProduct.sell_price)}`
                       }
                     ]
                   : []),
-                ...(pendingInput.recordAsExpense
-                  ? [{ label: 'Kas Keluar Belanja', value: formatRupiah(estimatedExpense) }]
-                  : []),
                 ...(pendingInput.note ? [{ label: 'Catatan', value: pendingInput.note }] : [])
               ]
             : undefined
         }
         tone={mode === 'OUT' ? 'danger' : mode === 'ADJUSTMENT' ? 'warning' : 'primary'}
-        confirmLabel="Ya, Simpan Mutasi"
+        confirmLabel="Ya, Simpan"
         loading={submitting}
         onCancel={() => setPendingInput(null)}
         onConfirm={handleConfirmMovement}

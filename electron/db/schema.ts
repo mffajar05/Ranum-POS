@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     user_id INTEGER,
     cashier_name TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('COMPLETED', 'VOID')),
-    payment_method TEXT NOT NULL CHECK (payment_method IN ('CASH', 'QRIS', 'TRANSFER')),
+    payment_method TEXT NOT NULL CHECK (payment_method IN ('CASH', 'TRANSFER')),
     subtotal INTEGER NOT NULL,
     discount_amount INTEGER NOT NULL DEFAULT 0,
     voucher_id INTEGER,
@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS stock_logs (
 CREATE TABLE IF NOT EXISTS expenses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     expense_date TEXT NOT NULL,
-    category TEXT NOT NULL CHECK (category IN ('OPERATIONAL_PRINT', 'STOCK_PURCHASE', 'UTILITIES', 'SALARY', 'RENT_MAINTENANCE', 'OTHER')),
+    category TEXT NOT NULL CHECK (category IN ('OPERATIONAL_PRINT', 'UTILITIES', 'SALARY', 'RENT_MAINTENANCE', 'OTHER')),
     payment_method TEXT NOT NULL DEFAULT 'CASH' CHECK (payment_method IN ('CASH', 'TRANSFER')),
     amount INTEGER NOT NULL CHECK (amount > 0),
     description TEXT NOT NULL,

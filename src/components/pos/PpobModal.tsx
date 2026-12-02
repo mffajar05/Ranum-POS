@@ -70,7 +70,7 @@ export function PpobModal({ product, onClose, onConfirm }: PpobModalProps) {
             </div>
             <div>
               <h3 className="text-base font-bold text-brand-navy">{product.name}</h3>
-              <p className="text-xs text-text-muted">Pokok tagihan dipisahkan dari laba admin</p>
+              <p className="text-xs text-text-muted">Tagihan pelanggan dipisahkan dari untung biaya admin</p>
             </div>
           </div>
           <button

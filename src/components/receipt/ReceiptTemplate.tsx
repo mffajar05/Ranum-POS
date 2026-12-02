@@ -8,7 +8,6 @@ interface ReceiptTemplateProps {
 
 const PAYMENT_LABELS: Record<string, string> = {
   CASH: 'Tunai',
-  QRIS: 'QRIS',
   TRANSFER: 'Transfer Bank'
 };
 

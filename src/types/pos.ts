@@ -3,7 +3,7 @@ export type AuditActorRole = UserRole | 'SYSTEM';
 
 export type ItemType = 'PRODUCT' | 'SERVICE' | 'PPOB' | 'CUSTOM';
 export type MarginType = 'MANUAL' | 'PERCENT' | 'FIXED';
-export type PaymentMethod = 'CASH' | 'QRIS' | 'TRANSFER';
+export type PaymentMethod = 'CASH' | 'TRANSFER';
 export type ExpensePaymentMethod = 'CASH' | 'TRANSFER';
 export type TransactionStatus = 'COMPLETED' | 'VOID';
 export type StockDirection = 'IN' | 'OUT' | 'ADJUST';
@@ -24,7 +24,6 @@ export type StockBatchSourceReason =
 
 export type ExpenseCategory =
   | 'OPERATIONAL_PRINT'
-  | 'STOCK_PURCHASE'
   | 'UTILITIES'
   | 'SALARY'
   | 'RENT_MAINTENANCE'
@@ -284,9 +283,6 @@ export interface StockMovementInput {
   updateSellPrice?: boolean;
   /** Khusus RESTOCK bila updateSellPrice = true pada mode MANUAL atau override harga jual */
   newSellPrice?: number | null;
-  /** Khusus RESTOCK: opsional catat otomatis sebagai kas keluar belanja stok */
-  recordAsExpense?: boolean;
-  expensePaymentMethod?: ExpensePaymentMethod;
 }
 
 export interface Supplier {
@@ -498,7 +494,6 @@ export interface CashierDepositRow {
   cashierName: string;
   txCount: number;
   cashTotal: number;
-  qrisTotal: number;
   transferTotal: number;
   grandTotal: number;
 }
@@ -516,42 +511,49 @@ export interface FinanceReport {
   startDate: string;
   endDate: string;
   transactionCount: number;
-  /** Pendapatan penjualan ATK/Print/Fotokopi/Lainnya (sebelum diskon) */
+  /** Penjualan barang & jasa sebelum diskon */
   regularSalesRevenue: number;
-  /** Pendapatan jasa/biaya admin PPOB */
+  /** Pendapatan biaya jasa / admin layanan pembayaran online */
   ppobAdminRevenue: number;
-  /** Total pokok tagihan PPOB (dipisahkan dari omzet toko) */
+  /** Nominal tagihan titipan pelanggan PPOB (bukan penjualan toko) */
   ppobPrincipalVolume: number;
-  /** Total diskon transaksi */
+  /** Total potongan diskon & voucher */
   totalDiscount: number;
-  /** KPI 1: Pendapatan Penjualan Bersih = (regularSalesRevenue - totalDiscount) + ppobAdminRevenue */
+  /** Total Penjualan = (regularSalesRevenue - totalDiscount) + ppobAdminRevenue */
   netSalesRevenue: number;
-  /** Harga Pokok Penjualan (modal barang/jasa terjual) */
+  /** Modal barang yang terjual pada periode ini */
   totalCogs: number;
-  /** Laba Kotor = netSalesRevenue - totalCogs */
+  /** Untung sebelum dikurangi pengeluaran rutin = netSalesRevenue - totalCogs */
   grossProfit: number;
-  /** KPI 2: Total Pengeluaran Operasional Murni (tidak termasuk STOCK_PURCHASE agar tidak double-counting HPP) */
+  /** Total pengeluaran rutin toko (listrik, gaji, sewa, dll. — tanpa belanja stok) */
   totalExpenses: number;
-  /** Total Kas Keluar Belanja / Kulakan Stok (masuk Arus Kas, non-beban Laba Rugi) */
-  stockPurchaseTotal: number;
-  /** KPI 3: Laba Bersih Riil = grossProfit - totalExpenses */
+  /** Jumlah catatan pengeluaran rutin pada periode ini */
+  operationalExpenseCount: number;
+  /** Keuntungan Bersih = Total Penjualan - Modal Barang Terjual - Pengeluaran Toko */
   netProfit: number;
-  /** KPI 4: Arus Kas per metode bayar */
-  cashFlow: {
-    inCash: number;
-    inQris: number;
-    inTransfer: number;
-    totalIn: number;
-    outCash: number;
-    outTransfer: number;
-    totalOut: number;
-    netCash: number;
-    netNonCash: number;
-    netTotal: number;
+  /** Uang masuk dari penjualan berdasarkan metode pembayaran */
+  paymentReceived: {
+    cash: number;
+    transfer: number;
+    total: number;
+  };
+  /** Posisi nilai aset stok barang dagangan di toko saat ini (bukan pengeluaran) */
+  inventoryAsset: {
+    totalValue: number;
+    trackedProducts: number;
+    lowStockCount: number;
   };
   byCategory: FinanceCategoryRow[];
   byCashier: CashierDepositRow[];
   topProducts: TopProductRow[];
+}
+
+export interface FinanceExportBundle {
+  report: FinanceReport;
+  transactions: TransactionListItem[];
+  expenses: ExpenseItem[];
+  storeSettings: StoreSettings;
+  cashierFilterLabel: string;
 }
 
 export interface ActivityLogFilter {
@@ -670,7 +672,7 @@ export interface PosIpcApi {
   listProducts: () => Promise<ApiResult<Array<PublicProduct | OwnerProduct>>>;
   listCategories: () => Promise<ApiResult<Category[]>>;
   listActivityLogs: (filter?: ActivityLogFilter | number) => Promise<ApiResult<ActivityLog[]>>;
-  exportActivityLogsCsv: (
+  exportActivityLogsExcel: (
     filter?: ActivityLogFilter
   ) => Promise<ApiResult<{ filePath: string; rowCount: number } | null>>;
 
@@ -690,7 +692,7 @@ export interface PosIpcApi {
     includeExhausted?: boolean
   ) => Promise<ApiResult<StockBatchItem[]>>;
   recordStockMovement: (input: StockMovementInput) => Promise<ApiResult<StockLogItem>>;
-  exportStockLogsCsv: (
+  exportStockLogsExcel: (
     filter?: StockLogFilter
   ) => Promise<ApiResult<{ filePath: string; rowCount: number } | null>>;
 
@@ -711,7 +713,7 @@ export interface PosIpcApi {
 
   // Fase 3 — Laporan Keuangan & Pengeluaran Toko (OWNER)
   getFinanceReport: (filter: FinanceFilter) => Promise<ApiResult<FinanceReport>>;
-  exportFinanceReportCsv: (
+  exportFinanceReportExcel: (
     filter: FinanceFilter
   ) => Promise<ApiResult<{ filePath: string } | null>>;
   listExpenses: (filter?: ExpenseFilter) => Promise<ApiResult<ExpenseItem[]>>;

@@ -7,17 +7,16 @@ import { useToastStore } from '@/store/useToastStore';
 
 interface StockBatchesModalProps {
   isOpen: boolean;
-  /** Jika diisi, memfilter batch khusus produk tersebut; jika null, menampilkan seluruh batch aktif toko */
   product: OwnerProduct | null;
   onClose: () => void;
 }
 
 const SOURCE_LABELS: Record<string, string> = {
   INITIAL: 'Stok Awal',
-  RESTOCK: 'Restok Supplier',
-  ADJUSTMENT: 'Surplus Opname',
-  MIGRATION: 'Migrasi Stok',
-  VOID_RETURN: 'Retur Batal (Void)'
+  RESTOCK: 'Belanja Supplier',
+  ADJUSTMENT: 'Penyesuaian Stok',
+  MIGRATION: 'Stok Awal',
+  VOID_RETURN: 'Kembali dari Transaksi Batal'
 };
 
 export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModalProps) {
@@ -35,7 +34,7 @@ export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModa
       );
       setBatches(data);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal memuat rincian batch FIFO.', 'error');
+      showToast(err instanceof Error ? err.message : 'Gagal memuat rincian aset stok.', 'error');
     } finally {
       setLoading(false);
     }
@@ -67,7 +66,7 @@ export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModa
   const weightedAvgCost =
     totalRemainingQty > 0 ? Math.round(totalAssetValue / totalRemainingQty) : 0;
 
-  // Tandai batch aktif paling tua per product_id sebagai antrean keluar pertama (FIFO #1)
+  // Tandai stok masuk paling awal per produk sebagai urutan terjual pertama
   const firstActiveBatchByProduct = new Set<number>();
   const seenProducts = new Set<number>();
   for (const b of batches) {
@@ -90,13 +89,12 @@ export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModa
               <Layers className="h-5 w-5 text-brand-orange" />
               <h3 className="text-base font-bold text-brand-navy">
                 {product
-                  ? `Rincian Lapisan Stok FIFO — ${product.name}`
-                  : 'Seluruh Lapisan Batch Stok Aktif (FIFO)'}
+                  ? `Rincian Stok & Harga Beli — ${product.name}`
+                  : 'Rincian Aset Stok Aktif di Toko'}
               </h3>
             </div>
             <p className="mt-0.5 text-xs text-text-muted">
-              Sistem memotong stok secara berurutan mulai dari batch yang paling awal masuk
-              (First-In, First-Out) agar nilai aset &amp; HPP akurat hingga Rp0 selisih.
+              Stok yang masuk lebih dulu otomatis terjual lebih dulu agar hitungan modal &amp; keuntungan selalu tepat.
             </p>
           </div>
           <button
@@ -109,29 +107,29 @@ export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModa
           </button>
         </div>
 
-        {/* Kartu Ringkasan Batch */}
+        {/* Kartu Ringkasan Stok */}
         <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-border-soft bg-subtle/50 p-3">
-            <p className="text-[11px] font-medium text-text-muted">Batch Aktif</p>
+            <p className="text-[11px] font-medium text-text-muted">Kedatangan Stok Aktif</p>
             <p className="mt-1 text-lg font-bold text-brand-navy tabular-nums">
-              {activeBatches.length} batch
+              {activeBatches.length} kali masuk
             </p>
           </div>
           <div className="rounded-xl border border-border-soft bg-subtle/50 p-3">
-            <p className="text-[11px] font-medium text-text-muted">Total Stok Aktif</p>
+            <p className="text-[11px] font-medium text-text-muted">Total Barang Tersedia</p>
             <p className="mt-1 text-lg font-bold text-brand-navy tabular-nums">
               {totalRemainingQty} {product ? product.unit : 'unit'}
             </p>
           </div>
           <div className="rounded-xl border border-border-soft bg-subtle/50 p-3">
-            <p className="text-[11px] font-medium text-text-muted">Nilai Aset Aktual</p>
+            <p className="text-[11px] font-medium text-text-muted">Total Nilai Aset</p>
             <p className="mt-1 text-lg font-bold text-accent-teal tabular-nums">
               {formatRupiah(totalAssetValue)}
             </p>
           </div>
           <div className="rounded-xl border border-border-soft bg-subtle/50 p-3">
             <p className="text-[11px] font-medium text-text-muted">
-              {product ? 'Modal Rata-Rata Stok' : 'Harga Jual / Info'}
+              {product ? 'Modal Rata-Rata' : 'Rata-Rata Modal'}
             </p>
             <p className="mt-1 text-lg font-bold text-brand-navy tabular-nums">
               {product
@@ -146,7 +144,7 @@ export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModa
         <div className="mb-3 flex items-center justify-between gap-2">
           {product ? (
             <p className="text-xs text-text-muted tabular-nums">
-              Harga Jual Katalog saat ini:{' '}
+              Harga Jual saat ini:{' '}
               <strong className="text-brand-navy">{formatRupiah(product.sell_price)}</strong>/
               {product.unit}
             </p>
@@ -161,7 +159,7 @@ export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModa
               onChange={(e) => setIncludeExhausted(e.target.checked)}
               className="h-4 w-4 accent-brand-orange"
             />
-            <span>Tampilkan batch yang sudah habis</span>
+            <span>Tampilkan stok lama yang sudah habis</span>
           </label>
         </div>
 
@@ -169,12 +167,12 @@ export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModa
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-border-soft bg-subtle font-semibold text-text-muted">
-                {!product && <th className="whitespace-nowrap px-3.5 py-2.5">Produk</th>}
-                <th className="whitespace-nowrap px-3.5 py-2.5">Antrean FIFO</th>
+                {!product && <th className="whitespace-nowrap px-3.5 py-2.5">Barang</th>}
+                <th className="whitespace-nowrap px-3.5 py-2.5">Urutan Terjual</th>
                 <th className="whitespace-nowrap px-3.5 py-2.5">Waktu Masuk</th>
                 <th className="whitespace-nowrap px-3.5 py-2.5">Asal / Supplier</th>
                 <th className="whitespace-nowrap px-3.5 py-2.5 text-right">Sisa / Awal</th>
-                <th className="whitespace-nowrap px-3.5 py-2.5 text-right">Modal / Unit</th>
+                <th className="whitespace-nowrap px-3.5 py-2.5 text-right">Harga Beli</th>
                 <th className="whitespace-nowrap px-3.5 py-2.5 text-right">Nilai Aset Sisa</th>
                 <th className="whitespace-nowrap px-3.5 py-2.5">Catatan</th>
               </tr>
@@ -196,15 +194,15 @@ export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModa
                     <td className="whitespace-nowrap px-3.5 py-2.5">
                       {isExhausted ? (
                         <span className="rounded-full bg-subtle px-2 py-0.5 text-[10px] font-semibold text-text-muted">
-                          Habis Terpakai
+                          Sudah Habis
                         </span>
                       ) : isNextOut ? (
-                        <span className="rounded-full bg-accent-teal/15 px-2.5 py-0.5 text-[10px] font-bold text-accent-teal">
-                          Keluar Duluan (FIFO #1)
+                        <span className="rounded-full bg-accent-teal/15 px-2 py-0.5 text-[10px] font-bold text-accent-teal">
+                          Terjual Duluan
                         </span>
                       ) : (
                         <span className="rounded-full bg-brand-navy/10 px-2 py-0.5 text-[10px] font-semibold text-brand-navy">
-                          Antrean Berikutnya
+                          Urutan Berikutnya
                         </span>
                       )}
                     </td>
@@ -254,7 +252,7 @@ export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModa
                     colSpan={product ? 7 : 8}
                     className="px-4 py-8 text-center text-sm text-text-muted"
                   >
-                    Memuat rincian batch FIFO...
+                    Memuat rincian aset stok...
                   </td>
                 </tr>
               )}
@@ -265,7 +263,7 @@ export function StockBatchesModal({ isOpen, product, onClose }: StockBatchesModa
                     colSpan={product ? 7 : 8}
                     className="px-4 py-8 text-center text-sm text-text-muted"
                   >
-                    Belum ada batch stok aktif untuk ditampilkan.
+                    Belum ada aset stok aktif untuk ditampilkan.
                   </td>
                 </tr>
               )}

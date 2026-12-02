@@ -380,7 +380,7 @@ export function recordStockMovement(
       actionType,
       entityType: 'stock',
       entityId: stockLogId,
-      summary: `Mutasi stok ${input.reason} "${product.name}": ${product.stock} → ${stockAfter} (${changeQty >= 0 ? `+${changeQty}` : changeQty} ${product.unit})${resolvedSupplierName ? ` • Supplier: ${resolvedSupplierName}` : ''}`,
+      summary: `Perubahan stok (${input.reason}) "${product.name}": ${product.stock} → ${stockAfter} (${changeQty >= 0 ? `+${changeQty}` : changeQty} ${product.unit})${resolvedSupplierName ? ` • Supplier: ${resolvedSupplierName}` : ''}`,
       metadata: {
         productId: product.id,
         stockBefore: product.stock,
@@ -395,84 +395,10 @@ export function recordStockMovement(
       }
     });
 
-    // Opsi langsung catat sebagai Kas Keluar Belanja Stok pada saat RESTOCK
-    if (input.reason === 'RESTOCK' && input.recordAsExpense) {
-      const totalSpend = qty * unitCostSnapshot;
-      if (totalSpend > 0) {
-        const payMethod = input.expensePaymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH';
-        const supplierSuffix = resolvedSupplierName ? ` — Supplier: ${resolvedSupplierName}` : '';
-        const noteSuffix = note ? ` — ${note}` : '';
-        const expenseDesc = `Restok ${product.name} (${qty} ${product.unit})${supplierSuffix}${noteSuffix}`;
-        const expRes = db
-          .prepare(
-            `INSERT INTO expenses
-              (expense_date, category, payment_method, amount, description, user_id, user_name)
-             VALUES (date('now', 'localtime'), 'STOCK_PURCHASE', ?, ?, ?, ?, ?)`
-          )
-          .run(payMethod, totalSpend, expenseDesc, owner.id, owner.full_name);
-
-        logActivity(db, {
-          userId: owner.id,
-          userName: owner.full_name,
-          userRole: 'OWNER',
-          actionType: 'EXPENSE_CREATE',
-          entityType: 'expense',
-          entityId: Number(expRes.lastInsertRowid),
-          summary: `Catat pengeluaran belanja stok otomatis: ${expenseDesc} (Rp${totalSpend.toLocaleString('id-ID')})`
-        });
-      }
-    }
-
     db.exec('COMMIT');
     return getStockLogById(db, stockLogId);
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
   }
-}
-
-function escapeCsvCell(value: string | number | null | undefined): string {
-  const str = value === null || value === undefined ? '' : String(value);
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-export function buildStockLogsCsv(logs: StockLogItem[]): string {
-  const headers = [
-    'Waktu',
-    'SKU',
-    'Nama Produk',
-    'Arah',
-    'Alasan',
-    'Stok Sebelum',
-    'Perubahan',
-    'Stok Sesudah',
-    'Satuan',
-    'Harga Modal Snapshot (Rp)',
-    'Supplier',
-    'Petugas',
-    'Catatan'
-  ];
-
-  const rows = logs.map((l) => [
-    l.created_at,
-    l.product_sku ?? '',
-    l.product_name,
-    l.direction,
-    l.reason,
-    l.stock_before,
-    l.change_qty,
-    l.stock_after,
-    l.product_unit,
-    l.unit_cost_snapshot,
-    l.supplier_name ?? '',
-    l.user_name,
-    l.note ?? ''
-  ]);
-
-  const lines = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(','));
-  // UTF-8 BOM agar karakter dan kolom langsung rapi saat dibuka di Microsoft Excel
-  return `\uFEFF${lines.join('\r\n')}`;
 }

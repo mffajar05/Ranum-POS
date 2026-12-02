@@ -91,15 +91,13 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
 
     expect(getStockSummary(db, owner).totalInventoryAssetValue).toBe(53000);
 
-    // 2. Restok Kertas HVS A4 dari Toko Sidodadi: +11 pcs @ Rp900 (lebih murah Rp100) + catat kas keluar Transfer
+    // 2. Restok Kertas HVS A4 dari Toko Sidodadi: +11 pcs @ Rp900 (lebih murah Rp100) -> murni menambah Aset Stok
     recordStockMovement(db, owner, {
       productId: hvs.id,
       reason: 'RESTOCK',
       quantity: 11,
       supplierId: supSidodadi.id,
-      buyPrice: 900,
-      recordAsExpense: true,
-      expensePaymentMethod: 'TRANSFER'
+      buyPrice: 900
     });
 
     // Nilai Aset Stok WAJIB Rp53.000 + Rp9.900 = Rp62.900 (bukan Rp61.600!)
@@ -160,7 +158,7 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
     expect(activeBatchesAfterSale[0].unit_cost).toBe(900);
     expect(getStockSummary(db, owner).totalInventoryAssetValue).toBe(48100);
 
-    // 4. Laporan Keuangan: TIDAK double counting antara STOCK_PURCHASE (Rp9.900) dan totalCogs!
+    // 4. Laporan Keuangan: Belanja stok adalah aset barang (inventoryAsset), bukan pengeluaran!
     const today = (db.prepare(`SELECT date('now', 'localtime') AS d`).get() as { d: string }).d;
     createExpense(db, owner, {
       expenseDate: today,
@@ -171,18 +169,14 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
     });
 
     const finance = getFinanceReport(db, owner, { startDate: today, endDate: today });
-    // Total penjualan: 2 pcs (4.000, HPP 2.000) + 15 pcs (30.000, HPP 14.800) => Omzet 34.000, HPP 16.800, Laba Kotor 17.200
+    // Total penjualan: 2 pcs (4.000, modal 2.000) + 15 pcs (30.000, modal 14.800) => Penjualan 34.000, Modal Terjual 16.800
     expect(finance.netSalesRevenue).toBe(34000);
     expect(finance.totalCogs).toBe(16800);
     expect(finance.grossProfit).toBe(17200);
-    // Pengeluaran operasional murni hanya Rp5.000 (bukan 5.000 + 9.900)
     expect(finance.totalExpenses).toBe(5000);
-    expect(finance.stockPurchaseTotal).toBe(9900);
-    expect(finance.netProfit).toBe(12200); // 17.200 - 5.000
-    // Arus kas keluar tetap mencatat keduanya: 5.000 (CASH) + 9.900 (TRANSFER) = 14.900
-    expect(finance.cashFlow.outCash).toBe(5000);
-    expect(finance.cashFlow.outTransfer).toBe(9900);
-    expect(finance.cashFlow.totalOut).toBe(14900);
+    expect(finance.netProfit).toBe(12200); // 34.000 - 16.800 - 5.000
+    expect(finance.paymentReceived.cash).toBe(34000);
+    expect(finance.inventoryAsset.totalValue).toBe(48100);
 
     // 5. VOID transaksi lintas batch -> mengembalikan 13 pcs ke Batch #1 & 2 pcs ke Batch #2 secara presisi!
     voidTransaction(db, owner, splitSale.transactionId, 'Salah jumlah pesanan pelanggan');

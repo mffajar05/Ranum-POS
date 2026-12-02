@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Banknote, CheckCircle2, Landmark, Printer, QrCode, X } from 'lucide-react';
+import { Banknote, CheckCircle2, Landmark, Printer, X } from 'lucide-react';
 import type { PaymentMethod } from '@/types/pos';
 import { calculateChange } from '@/lib/calculations';
 import { formatRupiah } from '@/lib/format';
@@ -92,14 +92,13 @@ export function PaymentModal({
             </p>
           </div>
 
-          {/* Pilihan Metode Bayar */}
+          {/* Pilihan Metode Bayar (2 Metode: Tunai & Transfer Bank) */}
           <div>
             <p className="mb-2 text-xs font-semibold text-text-primary">Metode Pembayaran</p>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               {(
                 [
                   { key: 'CASH', label: 'Tunai', icon: Banknote },
-                  { key: 'QRIS', label: 'QRIS (Manual)', icon: QrCode },
                   { key: 'TRANSFER', label: 'Transfer Bank', icon: Landmark }
                 ] as const
               ).map(({ key, label, icon: Icon }) => (

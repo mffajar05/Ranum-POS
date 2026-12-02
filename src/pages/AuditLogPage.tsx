@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react';
+import { FileSpreadsheet, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react';
 import type { ActivityLog, UserPublic } from '@/types/pos';
 import { getAuditActionMeta } from '@/lib/audit';
 import { formatDateTimeId } from '@/lib/format';
@@ -101,10 +101,10 @@ export function AuditLogPage() {
       .catch(() => undefined);
   }, []);
 
-  const handleExportCsv = async () => {
+  const handleExportExcel = async () => {
     try {
       const res = unwrapResult(
-        await getPosApi().exportActivityLogsCsv({
+        await getPosApi().exportActivityLogsExcel({
           startDate: startDate || undefined,
           endDate: endDate || undefined,
           userId: userId === 'ALL' ? null : Number(userId),
@@ -112,10 +112,10 @@ export function AuditLogPage() {
         })
       );
       if (res) {
-        showToast(`Log Aktivitas diekspor (${res.rowCount} baris).`, 'success');
+        showToast(`Log Aktivitas berhasil diekspor ke Excel (${res.rowCount} baris).`, 'success');
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal mengekspor log audit.', 'error');
+      showToast(err instanceof Error ? err.message : 'Gagal mengekspor log aktivitas.', 'error');
     }
   };
 
@@ -132,11 +132,11 @@ export function AuditLogPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={handleExportCsv}
+            onClick={handleExportExcel}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border-soft bg-card px-3.5 py-2 text-xs font-semibold text-brand-navy hover:bg-subtle"
           >
-            <Download className="h-3.5 w-3.5" />
-            <span>Ekspor CSV</span>
+            <FileSpreadsheet className="h-3.5 w-3.5 text-accent-teal" />
+            <span>Ekspor Excel (.xlsx)</span>
           </button>
           <button
             type="button"

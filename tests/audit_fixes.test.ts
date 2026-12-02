@@ -138,7 +138,7 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
     db.close();
   });
 
-  it('menolak pencatatan manual STOCK_PURCHASE dan mendukung updateExpense (edit typo nominal/keterangan)', async () => {
+  it('menolak pencatatan STOCK_PURCHASE di pengeluaran, memastikan restok hanya menjadi aset stok, dan mendukung updateExpense', async () => {
     const { db } = initDatabase(':memory:', { seedCategories: true });
     const owner = await setupFirstOwner(db, {
       storeName: 'Toko Pengeluaran',
@@ -148,16 +148,16 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
     });
     const cat = db.prepare(`SELECT id FROM categories LIMIT 1`).get() as { id: number };
 
-    // 1. Kategori Belanja / Kulakan Stok tidak boleh dibuat manual
+    // 1. Kategori STOCK_PURCHASE tidak boleh dicatat sebagai pengeluaran
     expect(() =>
       createExpense(db, owner, {
-        category: 'STOCK_PURCHASE',
+        category: 'STOCK_PURCHASE' as unknown as 'OTHER',
         description: 'Beli stok manual',
         amount: 50000,
         paymentMethod: 'CASH',
         expenseDate: '2026-11-29'
       })
-    ).toThrow(/Restok Masuk/);
+    ).toThrow(/aset barang/);
 
     // 2. Buat pengeluaran operasional normal lalu edit karena typo nominal & keterangan
     const exp = createExpense(db, owner, {
@@ -172,13 +172,13 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
     expect(() =>
       updateExpense(db, owner, {
         id: exp.id,
-        category: 'STOCK_PURCHASE',
+        category: 'STOCK_PURCHASE' as unknown as 'OTHER',
         description: 'Ubah ke kulakan',
         amount: 75000,
         paymentMethod: 'CASH',
         expenseDate: '2026-11-29'
       })
-    ).toThrow(/Restok Masuk/);
+    ).toThrow(/aset barang/);
 
     const edited = updateExpense(db, owner, {
       id: exp.id,
@@ -192,7 +192,7 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
     expect(edited.amount).toBe(75000);
     expect(edited.payment_method).toBe('TRANSFER');
 
-    // 3. Pengeluaran hasil Restok Masuk (STOCK_PURCHASE) tetap boleh diedit typo nominal/keterangannya
+    // 3. Restok barang menambah aset stok tanpa membuat baris pengeluaran di tabel expenses
     const prod = createProduct(db, owner, {
       name: 'Pulpen Hitam',
       categoryId: cat.id,
@@ -212,29 +212,12 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
       productId: prod.id,
       reason: 'RESTOCK',
       quantity: 20,
-      supplierId: sup.id,
-      recordAsExpense: true,
-      expensePaymentMethod: 'CASH'
+      supplierId: sup.id
     });
 
-    const stockExp = listExpenses(db, owner, { category: 'STOCK_PURCHASE' })[0];
-    expect(stockExp).toBeDefined();
-    expect(stockExp.amount).toBe(40000);
-
-    const fixedStockExp = updateExpense(db, owner, {
-      id: stockExp.id,
-      category: 'STOCK_PURCHASE',
-      description: 'Restok Pulpen Hitam (20 pcs) — Nota #INV-09',
-      amount: 39000,
-      paymentMethod: 'TRANSFER',
-      expenseDate: stockExp.expense_date
-    });
-    expect(fixedStockExp.category).toBe('STOCK_PURCHASE');
-    expect(fixedStockExp.amount).toBe(39000);
-    expect(fixedStockExp.description).toContain('Nota #INV-09');
-
+    expect(listExpenses(db, owner)).toHaveLength(1);
     const logs = listActivityLogs(db, owner, { actionType: 'EXPENSE_UPDATE' });
-    expect(logs.length).toBe(2);
+    expect(logs.length).toBe(1);
 
     db.close();
   });

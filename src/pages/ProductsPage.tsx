@@ -114,7 +114,7 @@ export function ProductsPage() {
         <div>
           <h2 className="text-xl font-bold text-brand-navy">Produk &amp; Stok</h2>
           <p className="text-sm text-text-muted">
-            Kelola katalog barang/jasa, target margin otomatis, dan catatan keluar-masuk stok.
+            Kelola daftar barang &amp; layanan, harga jual, dan catatan keluar-masuk stok toko.
           </p>
         </div>
 
@@ -162,7 +162,7 @@ export function ProductsPage() {
               : 'bg-subtle text-text-primary hover:bg-border-soft/70'
           }`}
         >
-          Katalog &amp; Margin
+          Daftar Barang &amp; Harga
         </button>
         <button
           type="button"
@@ -254,7 +254,7 @@ export function ProductsPage() {
                     <th className="whitespace-nowrap px-4 py-3">Kategori</th>
                     <th className="whitespace-nowrap px-4 py-3 text-right">Harga Modal</th>
                     <th className="whitespace-nowrap px-4 py-3 text-right">Harga Jual</th>
-                    <th className="whitespace-nowrap px-4 py-3 text-right">Margin</th>
+                    <th className="whitespace-nowrap px-4 py-3 text-right">Untung / Satuan</th>
                     <th className="whitespace-nowrap px-4 py-3 text-right">Stok</th>
                     <th className="whitespace-nowrap px-4 py-3 text-right">Aksi</th>
                   </tr>
@@ -302,7 +302,7 @@ export function ProductsPage() {
                               <button
                                 type="button"
                                 onClick={() => setBatchInspectorProduct(p)}
-                                title="Klik untuk melihat rincian lapisan batch stok FIFO & supplier"
+                                title="Klik untuk melihat rincian stok masuk & supplier"
                                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors ${
                                   activeBatches > 1
                                     ? 'bg-brand-orange/15 text-brand-orange hover:bg-brand-orange/25'
@@ -312,8 +312,8 @@ export function ProductsPage() {
                                 <Layers className="h-3 w-3" />
                                 <span>
                                   {activeBatches > 1
-                                    ? `${activeBatches} batch (rata-rata)`
-                                    : '1 batch'}
+                                    ? `${activeBatches} harga beli (rata-rata)`
+                                    : 'Rincian stok'}
                                 </span>
                               </button>
                             )}
@@ -335,10 +335,10 @@ export function ProductsPage() {
                             {!stats.isBelowCost && hasHighCostBatchRisk && (
                               <span
                                 className="inline-flex items-center gap-1 text-[10px] font-semibold text-danger"
-                                title={`Ada batch stok aktif dengan modal ${formatRupiah(p.max_batch_cost ?? 0)} di atas harga jual`}
+                                title={`Ada stok aktif dengan harga beli ${formatRupiah(p.max_batch_cost ?? 0)} di atas harga jual`}
                               >
                                 <AlertTriangle className="h-3 w-3" />
-                                <span>Batch maks {formatRupiah(p.max_batch_cost ?? 0)}</span>
+                                <span>Harga beli tertinggi {formatRupiah(p.max_batch_cost ?? 0)}</span>
                               </span>
                             )}
                           </div>

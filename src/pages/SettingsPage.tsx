@@ -556,7 +556,7 @@ export function SettingsPage() {
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-text-primary">
-              Pembulatan Otomatis Harga Jual (Mode Margin %)
+              Pembulatan Otomatis Harga Jual (Saat Pakai Untung %)
             </label>
             <div className="grid grid-cols-3 gap-2">
               {([0, 100, 500] as const).map((step) => (
@@ -993,7 +993,7 @@ export function SettingsPage() {
         }
         description={
           toggleUserTarget?.is_active === 1
-            ? 'Akun yang dinonaktifkan tidak akan muncul di layar Login dan tidak dapat masuk, namun seluruh riwayat transaksi dan log auditnya tetap tersimpan utuh.'
+            ? 'Akun yang dinonaktifkan tidak akan muncul di layar Login dan tidak dapat masuk, namun seluruh riwayat transaksi dan catatan aktivitasnya tetap tersimpan utuh.'
             : 'Akun ini akan dapat kembali masuk ke aplikasi Ranum Pos.'
         }
         details={

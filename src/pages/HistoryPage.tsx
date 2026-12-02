@@ -17,8 +17,7 @@ import { ReceiptPreviewModal } from '@/components/receipt/ReceiptPreviewModal';
 
 const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   CASH: 'Tunai',
-  QRIS: 'QRIS',
-  TRANSFER: 'Transfer'
+  TRANSFER: 'Transfer Bank'
 };
 
 export function HistoryPage() {
@@ -181,7 +180,6 @@ export function HistoryPage() {
           >
             <option value="ALL">Semua Metode</option>
             <option value="CASH">Tunai</option>
-            <option value="QRIS">QRIS</option>
             <option value="TRANSFER">Transfer Bank</option>
           </select>
         </div>

@@ -1,11 +1,20 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 import { initDatabase } from '../electron/db/connection';
-import { buildActivityLogsCsv, listActivityLogs } from '../electron/services/audit.service';
-import { createUser, setupFirstOwner } from '../electron/services/auth.service';
+import { listActivityLogs } from '../electron/services/audit.service';
+import { createUser, getStoreSettings, setupFirstOwner } from '../electron/services/auth.service';
 import {
-  buildFinanceReportCsv,
+  buildActivityLogsWorkbook,
+  buildFinanceReportWorkbook
+} from '../electron/services/excel.service';
+import {
   createExpense,
   deleteExpense,
+  getFinanceExportBundle,
   getFinanceReport,
   listExpenses
 } from '../electron/services/finance.service';
@@ -69,7 +78,7 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
           unitPrice: pen.sell_price
         }
       ],
-      paymentMethod: 'QRIS',
+      paymentMethod: 'TRANSFER',
       discountAmount: 0,
       paidAmount: 3000
     });
@@ -181,7 +190,7 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
     db.close();
   });
 
-  it('menghitung Laporan Keuangan (Laba Bersih Riil, Arus Kas, Pokok PPOB terpisah), Pengeluaran, dan Ekspor CSV', async () => {
+  it('menghitung Laporan Keuangan (Laba Bersih Riil, Arus Kas 2 Metode, Rincian Pengeluaran, Tren Harian) dan Ekspor Excel (.xlsx)', async () => {
     const { db } = initDatabase(':memory:', { seedCategories: true, seedProducts: true });
     const owner = await setupFirstOwner(db, {
       storeName: 'Ranum Print & ATK',
@@ -283,28 +292,153 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
     expect(report.totalExpenses).toBe(5000);
     expect(report.netProfit).toBe(8000); // Laba Kotor 13.000 - Pengeluaran 5.000
 
-    // Arus Kas
-    expect(report.cashFlow.inCash).toBe(30000);
-    expect(report.cashFlow.inTransfer).toBe(203000);
-    expect(report.cashFlow.outCash).toBe(5000);
-    expect(report.cashFlow.netCash).toBe(25000);
-    expect(report.cashFlow.netTotal).toBe(228000);
+    // Uang Masuk (Tunai & Transfer Bank) & Nilai Aset Stok
+    expect(report.paymentReceived.cash).toBe(30000);
+    expect(report.paymentReceived.transfer).toBe(203000);
+    expect(report.paymentReceived.total).toBe(233000);
+    expect(report.operationalExpenseCount).toBe(1);
+    expect(report.inventoryAsset.totalValue).toBeGreaterThan(0);
+    expect(report.inventoryAsset.trackedProducts).toBeGreaterThan(0);
 
     // Setoran per kasir & Top Produk
     expect(report.byCashier.length).toBe(2);
     expect(report.topProducts.length).toBe(2);
 
-    // Ekspor CSV Laporan Keuangan & Log Audit (UTF-8 BOM)
-    const financeCsv = buildFinanceReportCsv(report);
-    expect(financeCsv.startsWith('\uFEFFLAPORAN KEUANGAN RANUM POS')).toBe(true);
-    expect(financeCsv).toContain('LABA BERSIH RIIL,8000');
+    // Ekspor Excel Laporan Keuangan (3 Sheet Bersih) & Log Aktivitas
+    const exportBundle = getFinanceExportBundle(db, owner, { startDate: today, endDate: today });
+    const financeXlsx = await buildFinanceReportWorkbook(exportBundle);
+    const wbFinance = new ExcelJS.Workbook();
+    await wbFinance.xlsx.load(financeXlsx as unknown as ArrayBuffer);
+    expect(wbFinance.worksheets.map((w) => w.name)).toEqual([
+      'Ringkasan Toko',
+      'Daftar Transaksi',
+      'Daftar Pengeluaran'
+    ]);
+    const summaryText = JSON.stringify(wbFinance.getWorksheet('Ringkasan Toko')?.getSheetValues() ?? []);
+    expect(summaryText).toContain('KEUNTUNGAN BERSIH');
+    expect(summaryText).toContain('Nilai Aset Stok Saat Ini');
+    expect(summaryText).toContain('8000');
+    expect(summaryText).toContain('Transfer Bank');
+    expect(summaryText).not.toContain('QRIS');
+
+    const txSheetText = JSON.stringify(wbFinance.getWorksheet('Daftar Transaksi')?.getSheetValues() ?? []);
+    expect(txSheetText).toContain('Kasir A');
+    const expSheetText = JSON.stringify(wbFinance.getWorksheet('Daftar Pengeluaran')?.getSheetValues() ?? []);
+    expect(expSheetText).toContain('Beli kertas lakban');
 
     const auditLogs = listActivityLogs(db, owner, { startDate: today, endDate: today });
-    const auditCsv = buildActivityLogsCsv(auditLogs);
-    expect(auditCsv.startsWith('\uFEFFID,Waktu,Pengguna')).toBe(true);
-    expect(auditCsv).toContain('EXPENSE_CREATE');
-    expect(auditCsv).toContain('EXPENSE_DELETE');
+    const auditXlsx = await buildActivityLogsWorkbook(auditLogs, getStoreSettings(db));
+    const wbAudit = new ExcelJS.Workbook();
+    await wbAudit.xlsx.load(auditXlsx as unknown as ArrayBuffer);
+    const auditText = JSON.stringify(wbAudit.getWorksheet('Log Aktivitas')?.getSheetValues() ?? []);
+    expect(auditText).toContain('EXPENSE_CREATE');
+    expect(auditText).toContain('EXPENSE_DELETE');
 
     db.close();
+  });
+
+  it('menolak metode pembayaran QRIS saat checkout dan otomatis memigrasi transaksi QRIS lama ke TRANSFER', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ranum-qris-mig-'));
+    const dbPath = path.join(tmpDir, 'legacy.db');
+
+    try {
+      // Simulasikan database lama yang masih menerima payment_method = 'QRIS'
+      const legacyDb = new DatabaseSync(dbPath);
+      legacyDb.exec(`
+        CREATE TABLE transactions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          invoice_number TEXT NOT NULL UNIQUE,
+          user_id INTEGER,
+          cashier_name TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('COMPLETED', 'VOID')),
+          payment_method TEXT NOT NULL CHECK (payment_method IN ('CASH', 'QRIS', 'TRANSFER')),
+          subtotal INTEGER NOT NULL,
+          discount_amount INTEGER NOT NULL DEFAULT 0,
+          total_amount INTEGER NOT NULL,
+          paid_amount INTEGER NOT NULL,
+          change_amount INTEGER NOT NULL DEFAULT 0,
+          total_cost INTEGER NOT NULL DEFAULT 0,
+          total_profit INTEGER NOT NULL DEFAULT 0,
+          notes TEXT,
+          void_reason TEXT,
+          voided_by_user_id INTEGER,
+          voided_by_name TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+          voided_at TEXT
+        );
+        CREATE TABLE expenses (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          expense_date TEXT NOT NULL,
+          category TEXT NOT NULL CHECK (category IN ('OPERATIONAL_PRINT', 'STOCK_PURCHASE', 'UTILITIES', 'SALARY', 'RENT_MAINTENANCE', 'OTHER')),
+          payment_method TEXT NOT NULL DEFAULT 'CASH' CHECK (payment_method IN ('CASH', 'TRANSFER')),
+          amount INTEGER NOT NULL CHECK (amount > 0),
+          description TEXT NOT NULL,
+          user_id INTEGER,
+          user_name TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        );
+        INSERT INTO transactions (invoice_number, cashier_name, status, payment_method, subtotal, total_amount, paid_amount)
+        VALUES ('INV-LEGACY-0001', 'Kasir Lama', 'COMPLETED', 'QRIS', 15000, 15000, 15000);
+        INSERT INTO expenses (expense_date, category, payment_method, amount, description, user_name)
+        VALUES ('2026-11-30', 'STOCK_PURCHASE', 'TRANSFER', 1136978, 'Restok lama yang tercatat sebagai pengeluaran', 'Owner');
+        INSERT INTO expenses (expense_date, category, payment_method, amount, description, user_name)
+        VALUES ('2026-11-30', 'UTILITIES', 'CASH', 250000, 'Listrik toko', 'Owner');
+      `);
+      legacyDb.close();
+
+      // Buka lewat initDatabase -> migrasi aman harus mengubah QRIS -> TRANSFER
+      const { db } = initDatabase(dbPath, { seedCategories: true, seedProducts: false });
+      const migrated = db
+        .prepare(`SELECT payment_method FROM transactions WHERE invoice_number = 'INV-LEGACY-0001'`)
+        .get() as { payment_method: string };
+      expect(migrated.payment_method).toBe('TRANSFER');
+
+      const owner = await setupFirstOwner(db, {
+        storeName: 'Toko Migrasi',
+        fullName: 'Owner',
+        username: 'owner',
+        password: 'password123'
+      });
+
+      // Catatan legacy STOCK_PURCHASE disembunyikan dari daftar pengeluaran, laporan keuangan, dan ekspor Excel
+      const visibleExpenses = listExpenses(db, owner);
+      expect(visibleExpenses).toHaveLength(1);
+      expect(visibleExpenses[0].description).toBe('Listrik toko');
+
+      const legacyReport = getFinanceReport(db, owner, {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30'
+      });
+      expect(legacyReport.totalExpenses).toBe(250000);
+
+      const legacyBundle = getFinanceExportBundle(db, owner, {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30'
+      });
+      expect(legacyBundle.expenses).toHaveLength(1);
+
+      // Checkout baru dengan 'QRIS' harus ditolak
+      expect(() =>
+        checkoutTransaction(db, owner, {
+          items: [
+            {
+              productId: null,
+              itemName: 'Fotokopi',
+              categoryName: 'Fotokopi',
+              itemType: 'CUSTOM',
+              qty: 1,
+              unitPrice: 5000
+            }
+          ],
+          paymentMethod: 'QRIS' as unknown as 'CASH',
+          discountAmount: 0,
+          paidAmount: 5000
+        })
+      ).toThrow(/Metode pembayaran tidak valid/);
+
+      db.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

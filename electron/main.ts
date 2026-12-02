@@ -31,11 +31,12 @@ import type {
   VoucherUpdateInput
 } from '../src/types/pos';
 import { initDatabase, resolveDefaultDbPath, type DatabaseContext } from './db/connection';
-import { buildActivityLogsCsv, listActivityLogs, logActivity } from './services/audit.service';
+import { listActivityLogs, logActivity } from './services/audit.service';
 import {
   clearRememberedSession,
   createUser,
   getBootstrapInfo,
+  getStoreSettings,
   listUsers,
   loginUser,
   logoutUser,
@@ -52,9 +53,14 @@ import {
 } from './services/backup.service';
 import { createCategory, deleteCategory, updateCategory } from './services/category.service';
 import {
-  buildFinanceReportCsv,
+  buildActivityLogsWorkbook,
+  buildFinanceReportWorkbook,
+  buildStockLogsWorkbook
+} from './services/excel.service';
+import {
   createExpense,
   deleteExpense,
+  getFinanceExportBundle,
   getFinanceReport,
   listExpenses,
   updateExpense
@@ -69,7 +75,6 @@ import { createProduct, toggleProductActive, updateProduct } from './services/pr
 import { listCategoriesForUser, listProductsForRole, requireOwner } from './services/rbac.service';
 import { updateCategoryDefaults, updateStoreSettings } from './services/settings.service';
 import {
-  buildStockLogsCsv,
   getStockSummary,
   listStockBatches,
   listStockLogs,
@@ -297,17 +302,22 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('pos:exportActivityLogsCsv', async (_event, filter?: ActivityLogFilter) => {
+  ipcMain.handle('pos:exportActivityLogsExcel', async (_event, filter?: ActivityLogFilter) => {
     try {
       const { db } = ensureDb();
       const logs = listActivityLogs(db, currentSessionUser, { ...filter, limit: 1000 });
+      const settings = getStoreSettings(db);
       const { canceled, filePath } = await dialog.showSaveDialog({
-        title: 'Ekspor Log Aktivitas (CSV)',
-        defaultPath: path.join(app.getPath('documents'), `log_aktivitas_ranum_pos_${getDateStamp()}.csv`),
-        filters: [{ name: 'CSV Files', extensions: ['csv'] }]
+        title: 'Ekspor Log Aktivitas (Excel)',
+        defaultPath: path.join(
+          app.getPath('documents'),
+          `log_aktivitas_ranum_pos_${getDateStamp()}.xlsx`
+        ),
+        filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
       });
       if (canceled || !filePath) return ok(null);
-      fs.writeFileSync(filePath, buildActivityLogsCsv(logs), 'utf8');
+      const buffer = await buildActivityLogsWorkbook(logs, settings);
+      fs.writeFileSync(filePath, buffer);
       return ok({ filePath, rowCount: logs.length });
     } catch (err) {
       return fail(err);
@@ -410,19 +420,24 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('pos:exportStockLogsCsv', async (_event, filter?: StockLogFilter) => {
+  ipcMain.handle('pos:exportStockLogsExcel', async (_event, filter?: StockLogFilter) => {
     try {
       const { db } = ensureDb();
       const logs = listStockLogs(db, currentSessionUser, { ...filter, limit: 1000 });
+      const settings = getStoreSettings(db);
       const { canceled, filePath } = await dialog.showSaveDialog({
-        title: 'Ekspor Kartu Stok (CSV)',
-        defaultPath: path.join(app.getPath('documents'), `kartu_stok_ranum_pos_${getDateStamp()}.csv`),
-        filters: [{ name: 'CSV Files', extensions: ['csv'] }]
+        title: 'Ekspor Kartu Stok (Excel)',
+        defaultPath: path.join(
+          app.getPath('documents'),
+          `kartu_stok_ranum_pos_${getDateStamp()}.xlsx`
+        ),
+        filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
       });
       if (canceled || !filePath) {
         return ok(null);
       }
-      fs.writeFileSync(filePath, buildStockLogsCsv(logs), 'utf8');
+      const buffer = await buildStockLogsWorkbook(logs, settings);
+      fs.writeFileSync(filePath, buffer);
       return ok({ filePath, rowCount: logs.length });
     } catch (err) {
       return fail(err);
@@ -533,20 +548,21 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('pos:exportFinanceReportCsv', async (_event, filter: FinanceFilter) => {
+  ipcMain.handle('pos:exportFinanceReportExcel', async (_event, filter: FinanceFilter) => {
     try {
       const { db } = ensureDb();
-      const report = getFinanceReport(db, currentSessionUser, filter);
+      const bundle = getFinanceExportBundle(db, currentSessionUser, filter);
       const { canceled, filePath } = await dialog.showSaveDialog({
-        title: 'Ekspor Laporan Keuangan (CSV)',
+        title: 'Ekspor Laporan Keuangan (Excel)',
         defaultPath: path.join(
           app.getPath('documents'),
-          `laporan_keuangan_ranum_pos_${report.startDate}_${report.endDate}.csv`
+          `laporan_keuangan_ranum_pos_${bundle.report.startDate}_${bundle.report.endDate}.xlsx`
         ),
-        filters: [{ name: 'CSV Files', extensions: ['csv'] }]
+        filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
       });
       if (canceled || !filePath) return ok(null);
-      fs.writeFileSync(filePath, buildFinanceReportCsv(report), 'utf8');
+      const buffer = await buildFinanceReportWorkbook(bundle);
+      fs.writeFileSync(filePath, buffer);
       return ok({ filePath });
     } catch (err) {
       return fail(err);
