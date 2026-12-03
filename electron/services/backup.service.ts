@@ -299,7 +299,7 @@ export async function resetApplicationDatabase(
       entityType: 'database',
       entityId: path.basename(autoBackupPath),
       summary: `Melakukan reset menyeluruh aplikasi (${
-        withSamples ? 'dengan 5 kategori & 10 produk contoh' : 'kosong total 0 kategori & 0 produk'
+        withSamples ? 'dengan 4 kategori & 8 produk contoh' : 'kosong total 0 kategori & 0 produk'
       }). Cadangan pengaman: ${path.basename(autoBackupPath)}`,
       metadata: {
         includeSampleProducts: withSamples,

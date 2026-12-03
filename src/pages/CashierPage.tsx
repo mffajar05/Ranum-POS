@@ -18,7 +18,6 @@ import { useToastStore } from '@/store/useToastStore';
 import { CartPanel } from '@/components/pos/CartPanel';
 import { CustomItemModal } from '@/components/pos/CustomItemModal';
 import { PaymentModal } from '@/components/pos/PaymentModal';
-import { PpobModal } from '@/components/pos/PpobModal';
 import { ProductGrid } from '@/components/pos/ProductGrid';
 import { ReceiptPreviewModal } from '@/components/receipt/ReceiptPreviewModal';
 
@@ -33,8 +32,8 @@ export function CashierPage() {
   const discountAmount = useCartStore((s) => s.discountAmount);
   const appliedVoucher = useCartStore((s) => s.appliedVoucher);
   const addCatalogProduct = useCartStore((s) => s.addCatalogProduct);
-  const addPpobItem = useCartStore((s) => s.addPpobItem);
   const addCustomItem = useCartStore((s) => s.addCustomItem);
+  const syncWithCatalog = useCartStore((s) => s.syncWithCatalog);
   const highlightItem = useCartStore((s) => s.highlightItem);
   const clearCart = useCartStore((s) => s.clearCart);
 
@@ -44,7 +43,6 @@ export function CashierPage() {
   const [activeCategory, setActiveCategory] = useState<number | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [ppobProduct, setPpobProduct] = useState<PublicProduct | OwnerProduct | null>(null);
   const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
@@ -56,8 +54,25 @@ export function CashierPage() {
   const scannerEnabled = settings?.barcode_scanner_enabled === 1;
   const beepEnabled = settings?.barcode_beep_enabled !== 0;
   const allowCashierDiscount = settings?.allow_cashier_discount === 1;
-  const anyModalOpen =
-    Boolean(ppobProduct) || isCustomModalOpen || isPaymentModalOpen || Boolean(receiptPreview);
+  const allowCashierPriceEdit = settings?.allow_cashier_price_edit !== 0;
+  const anyModalOpen = isCustomModalOpen || isPaymentModalOpen || Boolean(receiptPreview);
+
+  const notifyCartSync = useCallback(
+    (res: { removedNames: string[]; updatedPriceNames: string[] }) => {
+      if (res.removedNames.length > 0) {
+        showToast(
+          `Item dihapus dari keranjang karena sudah nonaktif: ${res.removedNames.join(', ')}.`,
+          'warning'
+        );
+      } else if (res.updatedPriceNames.length > 0) {
+        showToast(
+          `Harga di keranjang disesuaikan dengan katalog terbaru: ${res.updatedPriceNames.join(', ')}.`,
+          'info'
+        );
+      }
+    },
+    [showToast]
+  );
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -70,23 +85,41 @@ export function CashierPage() {
       setActiveCategory((prev) =>
         prev === 'ALL' || loadedCategories.some((c) => c.id === prev) ? prev : 'ALL'
       );
+      const role = useAuthStore.getState().currentUser?.role ?? 'CASHIER';
+      const allowEdit = useSettingsStore.getState().settings?.allow_cashier_price_edit !== 0;
+      notifyCartSync(
+        syncWithCatalog(activeOnly, { userRole: role, allowCashierPriceEdit: allowEdit })
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memuat katalog kasir.', 'error');
     } finally {
       setLoadingCatalog(false);
     }
-  }, [showToast]);
+  }, [showToast, syncWithCatalog, notifyCartSync]);
 
   useEffect(() => {
     void loadCatalog();
   }, [loadCatalog]);
 
+  useEffect(() => {
+    if (loadingCatalog || !currentUser) return;
+    notifyCartSync(
+      syncWithCatalog(products, {
+        userRole: currentUser.role,
+        allowCashierPriceEdit
+      })
+    );
+  }, [
+    products,
+    currentUser,
+    allowCashierPriceEdit,
+    loadingCatalog,
+    syncWithCatalog,
+    notifyCartSync
+  ]);
+
   const handleSelectProduct = useCallback(
     (product: PublicProduct | OwnerProduct) => {
-      if (product.item_type === 'PPOB') {
-        setPpobProduct(product);
-        return;
-      }
       const key = addCatalogProduct(product);
       highlightItem(key);
       if (product.track_stock === 1 && product.stock <= 0) {
@@ -159,7 +192,7 @@ export function CashierPage() {
       showToast(
         `Voucher "${appliedVoucher.code}" memerlukan minimal belanja ${formatRupiah(
           appliedVoucher.min_purchase
-        )} (di luar pokok tagihan pembayaran online).`,
+        )}.`,
         'warning'
       );
       return;
@@ -304,19 +337,10 @@ export function CashierPage() {
         <CartPanel
           userRole={currentUser.role}
           allowCashierDiscount={allowCashierDiscount}
+          allowCashierPriceEdit={allowCashierPriceEdit}
           onOpenPayment={handleOpenPayment}
         />
       </section>
-
-      {/* Modal PPOB */}
-      <PpobModal
-        product={ppobProduct}
-        onClose={() => setPpobProduct(null)}
-        onConfirm={(params) => {
-          const key = addPpobItem(params);
-          highlightItem(key);
-        }}
-      />
 
       {/* Modal Item Cepat */}
       <CustomItemModal

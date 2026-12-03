@@ -41,8 +41,12 @@ export function ProductsPage() {
     try {
       const api = getPosApi();
       const [prodRes, catRes] = await Promise.all([api.listProducts(), api.listCategories()]);
+      const loadedCategories = unwrapResult(catRes);
       setProducts(unwrapResult(prodRes) as OwnerProduct[]);
-      setCategories(unwrapResult(catRes));
+      setCategories(loadedCategories);
+      setCategoryFilter((prev) =>
+        prev === 'ALL' || loadedCategories.some((c) => c.id === prev) ? prev : 'ALL'
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memuat katalog produk.', 'error');
     } finally {
@@ -162,7 +166,7 @@ export function ProductsPage() {
               : 'bg-subtle text-text-primary hover:bg-border-soft/70'
           }`}
         >
-          Daftar Barang &amp; Harga
+          Daftar Produk &amp; Layanan
         </button>
         <button
           type="button"
@@ -404,8 +408,9 @@ export function ProductsPage() {
                               Katalog Masih Kosong (0 Kategori &amp; 0 Produk)
                             </p>
                             <p className="text-xs leading-relaxed text-text-muted">
-                              Mulai dengan membuat kategori pertama toko Anda (misalnya ATK, Print,
-                              Fotokopi, atau kategori usaha lainnya), lalu tambahkan produk/jasa.
+                              Mulai dengan membuat kategori pertama toko Anda (misalnya Pakaian,
+                              Elektronik, Produk Digital, atau Jasa Servis), lalu tambahkan
+                              produk/jasa.
                             </p>
                             <button
                               type="button"

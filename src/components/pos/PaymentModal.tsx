@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Banknote, CheckCircle2, Landmark, Printer, X } from 'lucide-react';
 import type { PaymentMethod } from '@/types/pos';
-import { calculateChange } from '@/lib/calculations';
+import { calculateChange, getQuickCashSuggestions } from '@/lib/calculations';
 import { formatRupiah } from '@/lib/format';
 import { NumberInput } from '@/components/ui/NumberInput';
 
@@ -16,8 +16,6 @@ interface PaymentModalProps {
     shouldPrint: boolean;
   }) => Promise<void>;
 }
-
-const QUICK_DENOMINATIONS = [5000, 10000, 20000, 50000, 100000];
 
 export function PaymentModal({
   isOpen,
@@ -37,6 +35,7 @@ export function PaymentModal({
 
   const paymentCalc = calculateChange(totalAmount, paidAmount, paymentMethod);
   const canConfirm = !submitting && totalAmount >= 0 && paymentCalc.isSufficient;
+  const quickSuggestions = useMemo(() => getQuickCashSuggestions(totalAmount), [totalAmount]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -148,7 +147,7 @@ export function PaymentModal({
                 >
                   Uang Pas
                 </button>
-                {QUICK_DENOMINATIONS.map((nominal) => (
+                {quickSuggestions.map((nominal) => (
                   <button
                     key={nominal}
                     type="button"

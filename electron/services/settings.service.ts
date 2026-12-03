@@ -38,6 +38,12 @@ export function updateStoreSettings(
         ? 1
         : 0
       : currentSettings.allow_remember_login;
+  const allowCashierPriceEdit =
+    input.allow_cashier_price_edit !== undefined
+      ? input.allow_cashier_price_edit
+        ? 1
+        : 0
+      : currentSettings.allow_cashier_price_edit;
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -51,6 +57,7 @@ export function updateStoreSettings(
            printer_name = ?,
            price_rounding_step = ?,
            allow_cashier_discount = ?,
+           allow_cashier_price_edit = ?,
            barcode_scanner_enabled = ?,
            barcode_beep_enabled = ?,
            allow_remember_login = ?,
@@ -65,6 +72,7 @@ export function updateStoreSettings(
       input.printer_name.trim(),
       roundingStep,
       input.allow_cashier_discount ? 1 : 0,
+      allowCashierPriceEdit,
       input.barcode_scanner_enabled ? 1 : 0,
       input.barcode_beep_enabled ? 1 : 0,
       allowRememberLogin,
@@ -85,6 +93,7 @@ export function updateStoreSettings(
         paperWidth,
         roundingStep,
         allowCashierDiscount: input.allow_cashier_discount,
+        allowCashierPriceEdit: allowCashierPriceEdit === 1,
         barcodeScannerEnabled: input.barcode_scanner_enabled,
         barcodeBeepEnabled: input.barcode_beep_enabled
       }

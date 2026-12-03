@@ -4,7 +4,7 @@ import { BarcodeBufferDetector } from '@/lib/calculations';
 interface UseBarcodeScannerOptions {
   /** Listener hanya terdaftar saat scanner diaktifkan (default: false / Mode Manual) */
   enabled: boolean;
-  /** Otomatis dijeda saat modal pembayaran/PPOB/item cepat sedang terbuka */
+  /** Otomatis dijeda saat modal pembayaran atau item cepat sedang terbuka */
   paused: boolean;
   onScan: (code: string) => void;
 }

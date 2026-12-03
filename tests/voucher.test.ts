@@ -145,9 +145,9 @@ describe('Diskon & Voucher', () => {
         items: [
           {
             productId: null,
-            itemName: 'Print Warna',
-            categoryName: 'Print',
-            itemType: 'CUSTOM',
+            itemName: 'Layanan Servis',
+            categoryName: 'Jasa',
+            itemType: 'OTHER',
             qty: 1,
             unitPrice: 20000
           }
@@ -163,9 +163,9 @@ describe('Diskon & Voucher', () => {
       items: [
         {
           productId: null,
-          itemName: 'Print Warna',
-          categoryName: 'Print',
-          itemType: 'CUSTOM',
+          itemName: 'Layanan Servis',
+          categoryName: 'Jasa',
+          itemType: 'OTHER',
           qty: 1,
           unitPrice: 20000
         }

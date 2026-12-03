@@ -677,7 +677,7 @@ export function SupplierTab({ products }: SupplierTabProps) {
                   required
                   value={supName}
                   onChange={(e) => setSupName(e.target.value)}
-                  placeholder="Contoh: CV Mitra ATK Nusantara"
+                  placeholder="Contoh: PT Sumber Makmur Jaya / Distributor Utama"
                   className="input-ranum w-full px-3.5 py-2 text-sm"
                 />
               </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle, Barcode, X } from 'lucide-react';
 import type {
   Category,
@@ -26,13 +26,41 @@ interface ProductFormModalProps {
 }
 
 const ITEM_TYPE_OPTIONS: { value: ItemType; label: string }[] = [
-  { value: 'PRODUCT', label: 'Barang Fisik (Lacak Stok)' },
-  { value: 'SERVICE', label: 'Jasa (Print / Fotokopi / dll.)' },
-  { value: 'PPOB', label: 'Pembayaran Online (PPOB)' },
-  { value: 'CUSTOM', label: 'Lainnya' }
+  { value: 'PHYSICAL', label: 'Produk Fisik' },
+  { value: 'DIGITAL', label: 'Produk Digital' },
+  { value: 'SERVICE', label: 'Jasa' },
+  { value: 'OTHER', label: 'Lainnya' }
 ];
 
-const UNIT_PRESETS = ['pcs', 'lembar', 'paket', 'transaksi', 'rim', 'box'];
+const UNIT_PRESETS = [
+  'pcs',
+  'unit',
+  'paket',
+  'box',
+  'lusin',
+  'set',
+  'pasang',
+  'botol',
+  'kg',
+  'meter',
+  'lembar',
+  'kali',
+  'sesi',
+  'jam',
+  'hari',
+  'bulan'
+];
+
+function getDefaultUnitForItemType(type: ItemType): string {
+  switch (type) {
+    case 'DIGITAL':
+      return 'unit';
+    case 'SERVICE':
+      return 'kali';
+    default:
+      return 'pcs';
+  }
+}
 
 export function ProductFormModal({
   isOpen,
@@ -47,7 +75,7 @@ export function ProductFormModal({
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
   const [categoryId, setCategoryId] = useState<number>(categories[0]?.id ?? 0);
-  const [itemType, setItemType] = useState<ItemType>('PRODUCT');
+  const [itemType, setItemType] = useState<ItemType>('PHYSICAL');
   const [unit, setUnit] = useState('pcs');
   const [costPrice, setCostPrice] = useState<number>(0);
   const [marginType, setMarginType] = useState<MarginType>('PERCENT');
@@ -58,40 +86,62 @@ export function ProductFormModal({
   const [minStock, setMinStock] = useState<number>(5);
   const [submitting, setSubmitting] = useState(false);
   const [pendingUpdate, setPendingUpdate] = useState<ProductUpdateInput | null>(null);
+  const initializedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
-    setPendingUpdate(null);
-
-    if (editingProduct) {
-      setName(editingProduct.name);
-      setSku(editingProduct.sku ?? '');
-      setCategoryId(editingProduct.category_id);
-      setItemType(editingProduct.item_type);
-      setUnit(editingProduct.unit);
-      setCostPrice(editingProduct.cost_price);
-      setMarginType(editingProduct.margin_type);
-      setMarginValue(editingProduct.margin_value);
-      setManualSellPrice(editingProduct.sell_price);
-      setTrackStock(editingProduct.track_stock === 1);
-      setStock(editingProduct.stock);
-      setMinStock(editingProduct.min_stock);
-    } else {
-      const firstCat = categories[0];
-      setName('');
-      setSku('');
-      setCategoryId(firstCat?.id ?? 0);
-      setItemType(firstCat?.default_item_type ?? 'PRODUCT');
-      setUnit(firstCat?.default_item_type === 'SERVICE' ? 'lembar' : 'pcs');
-      setCostPrice(0);
-      setMarginType(firstCat?.default_margin_type ?? 'PERCENT');
-      setMarginValue(firstCat?.default_margin_value ?? 25);
-      setManualSellPrice(0);
-      setTrackStock((firstCat?.default_item_type ?? 'PRODUCT') === 'PRODUCT');
-      setStock(0);
-      setMinStock(5);
+    if (!isOpen) {
+      initializedKeyRef.current = null;
+      return;
     }
-  }, [isOpen, editingProduct, categories]);
+
+    const modalKey = editingProduct ? `edit-${editingProduct.id}` : 'create';
+    if (initializedKeyRef.current !== modalKey) {
+      initializedKeyRef.current = modalKey;
+      setPendingUpdate(null);
+
+      if (editingProduct) {
+        setName(editingProduct.name);
+        setSku(editingProduct.sku ?? '');
+        setCategoryId(editingProduct.category_id);
+        setItemType(editingProduct.item_type);
+        setUnit(editingProduct.unit);
+        setCostPrice(editingProduct.cost_price);
+        setMarginType(editingProduct.margin_type);
+        setMarginValue(editingProduct.margin_value);
+        setManualSellPrice(editingProduct.sell_price);
+        setTrackStock(editingProduct.track_stock === 1);
+        setStock(editingProduct.stock);
+        setMinStock(editingProduct.min_stock);
+      } else {
+        const firstCat = categories[0];
+        const initialType = firstCat?.default_item_type ?? 'PHYSICAL';
+        setName('');
+        setSku('');
+        setCategoryId(firstCat?.id ?? 0);
+        setItemType(initialType);
+        setUnit(getDefaultUnitForItemType(initialType));
+        setCostPrice(0);
+        setMarginType(firstCat?.default_margin_type ?? 'PERCENT');
+        setMarginValue(firstCat?.default_margin_value ?? 25);
+        setManualSellPrice(0);
+        setTrackStock(initialType === 'PHYSICAL');
+        setStock(0);
+        setMinStock(5);
+      }
+      return;
+    }
+
+    // Jika daftar kategori baru selesai dimuat saat form tambah terbuka dan belum ada kategori terpilih
+    if (!editingProduct && categoryId === 0 && categories.length > 0) {
+      const firstCat = categories[0];
+      setCategoryId(firstCat.id);
+      setItemType(firstCat.default_item_type);
+      setUnit(getDefaultUnitForItemType(firstCat.default_item_type));
+      setMarginType(firstCat.default_margin_type);
+      setMarginValue(firstCat.default_margin_value);
+      setTrackStock(firstCat.default_item_type === 'PHYSICAL');
+    }
+  }, [isOpen, editingProduct, categories, categoryId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -113,6 +163,8 @@ export function ProductFormModal({
   );
   const marginStats = calculateMarginStats(costPrice, computedSellPrice);
 
+  const canTrackStock = itemType === 'PHYSICAL' || itemType === 'DIGITAL';
+
   const handleCategoryChange = (nextCategoryId: number) => {
     setCategoryId(nextCategoryId);
     if (!editingProduct) {
@@ -121,16 +173,15 @@ export function ProductFormModal({
         setItemType(cat.default_item_type);
         setMarginType(cat.default_margin_type);
         setMarginValue(cat.default_margin_value);
-        setTrackStock(cat.default_item_type === 'PRODUCT');
-        if (cat.default_item_type === 'SERVICE') setUnit('lembar');
-        else if (cat.default_item_type === 'PPOB') setUnit('transaksi');
-        else setUnit('pcs');
+        setTrackStock(cat.default_item_type === 'PHYSICAL');
+        setUnit(getDefaultUnitForItemType(cat.default_item_type));
       }
     }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    const effectiveTrackStock = canTrackStock && trackStock;
     const basePayload = {
       sku: sku.trim() || null,
       name: name.trim(),
@@ -141,8 +192,8 @@ export function ProductFormModal({
       marginType,
       marginValue: marginType === 'MANUAL' ? 0 : marginValue,
       sellPrice: computedSellPrice,
-      trackStock: itemType === 'PRODUCT' && trackStock,
-      minStock: itemType === 'PRODUCT' && trackStock ? minStock : 0
+      trackStock: effectiveTrackStock,
+      minStock: effectiveTrackStock ? minStock : 0
     };
 
     if (editingProduct) {
@@ -155,7 +206,7 @@ export function ProductFormModal({
     try {
       await onCreate({
         ...basePayload,
-        stock: itemType === 'PRODUCT' && trackStock ? stock : 0
+        stock: effectiveTrackStock ? stock : 0
       });
       onClose();
     } finally {
@@ -174,6 +225,14 @@ export function ProductFormModal({
       setSubmitting(false);
     }
   };
+
+  const willDisableTrackedStock = Boolean(
+    editingProduct &&
+      pendingUpdate &&
+      editingProduct.track_stock === 1 &&
+      !pendingUpdate.trackStock &&
+      editingProduct.stock !== 0
+  );
 
   const updateDiffDetails: ConfirmDetailRow[] =
     editingProduct && pendingUpdate
@@ -198,7 +257,19 @@ export function ProductFormModal({
               editingProduct.sell_price === pendingUpdate.sellPrice
                 ? formatRupiah(pendingUpdate.sellPrice)
                 : `${formatRupiah(editingProduct.sell_price)} → ${formatRupiah(pendingUpdate.sellPrice)}`
-          }
+          },
+          ...(editingProduct.track_stock !== (pendingUpdate.trackStock ? 1 : 0)
+            ? [
+                {
+                  label: 'Pelacakan Stok',
+                  value: willDisableTrackedStock
+                    ? `Aktif → Nonaktif (sisa ${editingProduct.stock} ${editingProduct.unit} akan dinolkan di Kartu Stok)`
+                    : `${editingProduct.track_stock === 1 ? 'Aktif' : 'Nonaktif'} → ${
+                        pendingUpdate.trackStock ? 'Aktif' : 'Nonaktif'
+                      }`
+                }
+              ]
+            : [])
         ]
       : [];
 
@@ -240,7 +311,7 @@ export function ProductFormModal({
                 autoFocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Contoh: Pulpen Standard AE7 atau Print Warna A4"
+                placeholder="Contoh: Kabel Data Type-C, Lisensi Software, atau Jasa Servis"
                 className="input-ranum w-full px-3.5 py-2 text-sm"
               />
             </div>
@@ -307,7 +378,14 @@ export function ProductFormModal({
                 onChange={(e) => {
                   const nextType = e.target.value as ItemType;
                   setItemType(nextType);
-                  setTrackStock(nextType === 'PRODUCT');
+                  if (nextType === 'SERVICE' || nextType === 'OTHER') {
+                    setTrackStock(false);
+                  } else if (!editingProduct) {
+                    setTrackStock(nextType === 'PHYSICAL');
+                    setUnit(getDefaultUnitForItemType(nextType));
+                  } else if (itemType === 'SERVICE' || itemType === 'OTHER') {
+                    setTrackStock(nextType === 'PHYSICAL');
+                  }
                 }}
                 className="input-ranum w-full px-3 py-2 text-sm"
               >
@@ -474,8 +552,8 @@ export function ProductFormModal({
             )}
           </div>
 
-          {/* Pelacakan Stok khusus PRODUCT */}
-          {itemType === 'PRODUCT' && (
+          {/* Pelacakan Stok untuk Produk Fisik & Produk Digital (opsional) */}
+          {canTrackStock && (
             <div className="rounded-xl border border-border-soft bg-card p-4">
               <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-text-primary">
                 <input
@@ -484,7 +562,7 @@ export function ProductFormModal({
                   onChange={(e) => setTrackStock(e.target.checked)}
                   className="h-4 w-4 accent-brand-orange"
                 />
-                <span>Lacak stok barang ini di Kartu Stok</span>
+                <span>Lacak stok item ini di Kartu Stok</span>
               </label>
 
               {trackStock && (
@@ -544,9 +622,13 @@ export function ProductFormModal({
       <ConfirmDialog
         isOpen={Boolean(pendingUpdate)}
         title="Konfirmasi Perubahan Produk"
-        description="Pastikan perubahan nama, harga modal, dan harga jual sudah benar. Transaksi lama tidak akan berubah dan perubahan ini dicatat di Log Aktivitas."
+        description={
+          willDisableTrackedStock
+            ? 'PERHATIAN: Mematikan pelacakan stok akan menolkan sisa stok tercatat dan batch FIFO produk ini dengan catatan di Kartu Stok.'
+            : 'Pastikan perubahan nama, harga modal, dan harga jual sudah benar. Transaksi lama tidak akan berubah dan perubahan ini dicatat di Log Aktivitas.'
+        }
         details={updateDiffDetails}
-        tone="warning"
+        tone={willDisableTrackedStock ? 'danger' : 'warning'}
         confirmLabel="Ya, Simpan Perubahan"
         loading={submitting}
         onCancel={() => setPendingUpdate(null)}

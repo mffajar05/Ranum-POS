@@ -1,14 +1,12 @@
 import ExcelJS from 'exceljs';
 import type {
   ActivityLog,
-  ExpenseCategory,
   FinanceExportBundle,
   StockDirection,
   StockLogItem,
   StockReason,
   StoreSettings
 } from '../../src/types/pos';
-import { EXPENSE_CATEGORY_LABELS } from './finance.service';
 
 const COLORS = {
   navy: 'FF294889',
@@ -356,9 +354,9 @@ export async function buildFinanceReportWorkbook(bundle: FinanceExportBundle): P
 
   if (report.ppobPrincipalVolume > 0) {
     summaryRows.push({
-      label: 'Tagihan Titipan Pelanggan (PPOB)',
+      label: 'Pokok Transaksi Titipan (Historis)',
       value: report.ppobPrincipalVolume,
-      note: 'Uang titipan bayar tagihan pelanggan (bukan penjualan toko)',
+      note: 'Uang titipan pelanggan di luar penjualan toko',
       color: COLORS.textMuted
     });
   }
@@ -651,7 +649,7 @@ export async function buildFinanceReportWorkbook(bundle: FinanceExportBundle): P
       const r = s3.addRow([
         idx + 1,
         formatDateIdShort(exp.expense_date),
-        EXPENSE_CATEGORY_LABELS[exp.category as ExpenseCategory] ?? exp.category,
+        exp.category,
         formatPaymentMethod(exp.payment_method),
         exp.description,
         exp.user_name,
@@ -681,6 +679,63 @@ export async function buildFinanceReportWorkbook(bundle: FinanceExportBundle): P
     rGrand.getCell(7).numFmt = FMT_RUPIAH;
     rGrand.getCell(7).alignment = { horizontal: 'right', vertical: 'middle' };
     rGrand.getCell(7).font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: COLORS.red } };
+
+    // Rekap Pengeluaran per Kategori Biaya Dinamis
+    if (report.expensesByCategory && report.expensesByCategory.length > 0) {
+      s3.addRow([]).height = 10;
+      addSectionTitle(s3, 'REKAP PENGELUARAN PER KATEGORI BIAYA', 7);
+      const catRecapHeader = addTableHeader(
+        s3,
+        ['No', 'Kategori Biaya', '', '', '', 'Jumlah Catatan', 'Total Biaya (Rp)'],
+        ['center', 'left', 'left', 'left', 'left', 'right', 'right']
+      );
+      s3.mergeCells(catRecapHeader.number, 2, catRecapHeader.number, 5);
+
+      const recapStartRow = s3.lastRow!.number + 1;
+      report.expensesByCategory.forEach((catRow, idx) => {
+        const rr = s3.addRow([
+          idx + 1,
+          catRow.categoryName,
+          '',
+          '',
+          '',
+          catRow.expenseCount,
+          catRow.totalAmount
+        ]);
+        s3.mergeCells(rr.number, 2, rr.number, 5);
+        applyRowStyle(rr, 7, { fillArgb: idx % 2 === 1 ? COLORS.zebra : undefined, height: 20 });
+        rr.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+        rr.getCell(2).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+        rr.getCell(6).numFmt = FMT_INT;
+        rr.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
+        rr.getCell(7).numFmt = FMT_RUPIAH;
+        rr.getCell(7).alignment = { horizontal: 'right', vertical: 'middle' };
+        rr.getCell(7).font = { name: 'Calibri', size: 10, bold: true, color: { argb: COLORS.red } };
+      });
+      const recapEndRow = s3.lastRow!.number;
+
+      const rRecapTotal = s3.addRow([
+        '',
+        'TOTAL REKAP KATEGORI BIAYA',
+        '',
+        '',
+        '',
+        { formula: `SUM(F${recapStartRow}:F${recapEndRow})` },
+        { formula: `SUM(G${recapStartRow}:G${recapEndRow})` }
+      ]);
+      s3.mergeCells(rRecapTotal.number, 2, rRecapTotal.number, 5);
+      applyRowStyle(rRecapTotal, 7, { bold: true, fillArgb: COLORS.subtle, height: 21 });
+      rRecapTotal.getCell(6).numFmt = FMT_INT;
+      rRecapTotal.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
+      rRecapTotal.getCell(7).numFmt = FMT_RUPIAH;
+      rRecapTotal.getCell(7).alignment = { horizontal: 'right', vertical: 'middle' };
+      rRecapTotal.getCell(7).font = {
+        name: 'Calibri',
+        size: 10.5,
+        bold: true,
+        color: { argb: COLORS.red }
+      };
+    }
   }
   configurePrintSetup(s3, 'landscape');
 

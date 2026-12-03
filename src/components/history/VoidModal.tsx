@@ -87,7 +87,7 @@ export function VoidModal({ transaction, onClose, onConfirm }: VoidModalProps) {
               minLength={3}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Contoh: Salah input jumlah lembar / pelanggan batal"
+              placeholder="Contoh: Salah input jumlah item / transaksi dibatalkan pelanggan"
               className="input-ranum w-full px-3.5 py-2 text-sm"
             />
           </div>

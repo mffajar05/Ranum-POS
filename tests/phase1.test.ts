@@ -17,7 +17,7 @@ import { canAccessRoute, filterPublicProduct, requireOwner } from '../src/lib/rb
 import type { OwnerProduct } from '../src/types/pos';
 
 describe('Fase 1 — Database Schema, Seed, Auth Argon2, RBAC 3 Lapis & Audit Log', () => {
-  it('menginisialisasi 14 tabel, 23 index, dan kondisi awal bersih 0 kategori & 0 produk secara default', () => {
+  it('menginisialisasi 15 tabel, 24 index, dan kondisi awal bersih 0 kategori & 0 produk secara default', () => {
     const { db } = initDatabase(':memory:');
 
     const tables = db
@@ -27,6 +27,7 @@ describe('Fase 1 — Database Schema, Seed, Auth Argon2, RBAC 3 Lapis & Audit Lo
     expect(tableNames).toEqual([
       'activity_logs',
       'categories',
+      'expense_categories',
       'expenses',
       'products',
       'stock_batches',
@@ -44,19 +45,24 @@ describe('Fase 1 — Database Schema, Seed, Auth Argon2, RBAC 3 Lapis & Audit Lo
     const indexes = db
       .prepare(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'`)
       .all() as { name: string }[];
-    expect(indexes.length).toBe(23);
+    expect(indexes.length).toBe(24);
 
     const catCount = (db.prepare(`SELECT COUNT(*) AS c FROM categories`).get() as { c: number }).c;
     const prodCount = (db.prepare(`SELECT COUNT(*) AS c FROM products`).get() as { c: number }).c;
+    const expCatCount = (
+      db.prepare(`SELECT COUNT(*) AS c FROM expense_categories`).get() as { c: number }
+    ).c;
     const boot = getBootstrapInfo(db, ':memory:');
 
-    // Instalasi baru bersih total: 0 kategori & 0 produk
+    // Instalasi baru bersih total: 0 kategori, 0 produk, 0 kategori biaya
     expect(catCount).toBe(0);
     expect(prodCount).toBe(0);
+    expect(expCatCount).toBe(0);
     expect(boot.needsOwnerSetup).toBe(true);
     expect(boot.storeSettings.paper_width).toBe('58mm');
     expect(boot.storeSettings.barcode_scanner_enabled).toBe(0);
     expect(boot.storeSettings.allow_cashier_discount).toBe(0);
+    expect(boot.storeSettings.allow_cashier_price_edit).toBe(1);
 
     db.close();
 
@@ -64,10 +70,10 @@ describe('Fase 1 — Database Schema, Seed, Auth Argon2, RBAC 3 Lapis & Audit Lo
     const sample = initDatabase(':memory:', { seedCategories: true, seedProducts: true });
     expect(
       (sample.db.prepare(`SELECT COUNT(*) AS c FROM categories`).get() as { c: number }).c
-    ).toBe(5);
+    ).toBe(4);
     expect(
       (sample.db.prepare(`SELECT COUNT(*) AS c FROM products`).get() as { c: number }).c
-    ).toBe(10);
+    ).toBe(8);
     sample.db.close();
   });
 
@@ -179,8 +185,8 @@ describe('Fase 1 — Database Schema, Seed, Auth Argon2, RBAC 3 Lapis & Audit Lo
     // Isolasi data rahasia produk pada query SQLite
     const ownerProducts = listProductsForRole(db, owner) as OwnerProduct[];
     const cashierProducts = listProductsForRole(db, cashier);
-    expect(ownerProducts.length).toBe(10);
-    expect(cashierProducts.length).toBe(10);
+    expect(ownerProducts.length).toBe(8);
+    expect(cashierProducts.length).toBe(8);
     expect('cost_price' in ownerProducts[0]).toBe(true);
     expect('margin_value' in ownerProducts[0]).toBe(true);
     expect('cost_price' in cashierProducts[0]).toBe(false);

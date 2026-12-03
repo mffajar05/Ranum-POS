@@ -21,15 +21,19 @@ interface CategoryManagerModalProps {
 }
 
 const ITEM_TYPE_OPTIONS: { value: ItemType; label: string }[] = [
-  { value: 'PRODUCT', label: 'Barang Fisik (Lacak Stok)' },
-  { value: 'SERVICE', label: 'Jasa (Print / Fotokopi / dll.)' },
-  { value: 'PPOB', label: 'Pembayaran Online (PPOB)' },
-  { value: 'CUSTOM', label: 'Lainnya' }
+  { value: 'PHYSICAL', label: 'Produk Fisik' },
+  { value: 'DIGITAL', label: 'Produk Digital' },
+  { value: 'SERVICE', label: 'Jasa' },
+  { value: 'OTHER', label: 'Lainnya' }
 ];
 
 const ITEM_TYPE_LABEL_MAP: Record<ItemType, string> = Object.fromEntries(
   ITEM_TYPE_OPTIONS.map((o) => [o.value, o.label])
 ) as Record<ItemType, string>;
+
+function getNextSortOrder(list: Category[]): number {
+  return list.reduce((max, c) => Math.max(max, c.sort_order), 0) + 1;
+}
 
 export function CategoryManagerModal({
   isOpen,
@@ -41,20 +45,20 @@ export function CategoryManagerModal({
 
   const [editing, setEditing] = useState<Category | null>(null);
   const [name, setName] = useState('');
-  const [defaultItemType, setDefaultItemType] = useState<ItemType>('PRODUCT');
+  const [defaultItemType, setDefaultItemType] = useState<ItemType>('PHYSICAL');
   const [defaultMarginType, setDefaultMarginType] = useState<MarginType>('PERCENT');
   const [defaultMarginValue, setDefaultMarginValue] = useState<number>(25);
-  const [sortOrder, setSortOrder] = useState<number>(categories.length + 1);
+  const [sortOrder, setSortOrder] = useState<number>(() => getNextSortOrder(categories));
   const [submitting, setSubmitting] = useState(false);
 
   const [pendingUpdate, setPendingUpdate] = useState<CategoryUpdateInput | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Category | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const resetForm = (nextOrder = categories.length + 1) => {
+  const resetForm = (nextOrder = getNextSortOrder(categories)) => {
     setEditing(null);
     setName('');
-    setDefaultItemType('PRODUCT');
+    setDefaultItemType('PHYSICAL');
     setDefaultMarginType('PERCENT');
     setDefaultMarginValue(25);
     setSortOrder(nextOrder);
@@ -62,8 +66,13 @@ export function CategoryManagerModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    resetForm(categories.length + 1);
+    resetForm(getNextSortOrder(categories));
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || editing) return;
+    setSortOrder(getNextSortOrder(categories));
+  }, [isOpen, editing, categories]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -107,7 +116,7 @@ export function CategoryManagerModal({
       const created = unwrapResult(await getPosApi().createCategory(payload));
       showToast(`Kategori "${created.name}" berhasil ditambahkan.`, 'success');
       await onChanged();
-      resetForm(categories.length + 2);
+      resetForm();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menambahkan kategori.', 'error');
     } finally {
@@ -123,7 +132,7 @@ export function CategoryManagerModal({
       showToast(`Kategori "${updated.name}" berhasil diperbarui.`, 'success');
       setPendingUpdate(null);
       await onChanged();
-      resetForm(categories.length + 1);
+      resetForm();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memperbarui kategori.', 'error');
     } finally {
@@ -138,7 +147,7 @@ export function CategoryManagerModal({
       unwrapResult(await getPosApi().deleteCategory(deleteTarget.id));
       showToast(`Kategori "${deleteTarget.name}" berhasil dihapus.`, 'info');
       if (editing?.id === deleteTarget.id) {
-        resetForm(categories.length);
+        resetForm();
       }
       setDeleteTarget(null);
       await onChanged();
@@ -202,7 +211,7 @@ export function CategoryManagerModal({
               {editing && (
                 <button
                   type="button"
-                  onClick={() => resetForm(categories.length + 1)}
+                  onClick={() => resetForm()}
                   className="text-xs font-semibold text-text-muted hover:text-text-primary"
                 >
                   Batal Edit
@@ -220,7 +229,7 @@ export function CategoryManagerModal({
                 minLength={2}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Contoh: Kertas & Buku, Aksesoris, Jasa Desain"
+                placeholder="Contoh: Pakaian, Elektronik, Voucher Digital, Jasa Servis"
                 className="input-ranum w-full bg-card px-3 py-2 text-sm"
               />
             </div>
@@ -342,7 +351,8 @@ export function CategoryManagerModal({
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-text-muted">
-                        {ITEM_TYPE_LABEL_MAP[cat.default_item_type]} • {formatMarginLabel(cat)}
+                        {ITEM_TYPE_LABEL_MAP[cat.default_item_type] ?? cat.default_item_type} •{' '}
+                        {formatMarginLabel(cat)}
                       </p>
                     </div>
 
@@ -373,8 +383,8 @@ export function CategoryManagerModal({
                 <div className="px-4 py-10 text-center text-xs text-text-muted">
                   <p className="text-sm font-semibold text-text-primary">Belum ada kategori</p>
                   <p className="mt-1">
-                    Tambahkan kategori pertama Anda melalui formulir di sebelah kiri (misal: ATK,
-                    Print, Fotokopi, Minuman, atau Aksesoris).
+                    Tambahkan kategori pertama Anda melalui formulir di sebelah kiri (misal:
+                    Aksesoris, Elektronik, Produk Digital, atau Jasa Servis).
                   </p>
                 </div>
               )}

@@ -81,9 +81,9 @@ export interface LineCalcInput {
   unitCost: number;
   /** Opsional: total modal baris eksak (digunakan saat pemotongan stok lintas batch FIFO) */
   exactLineCost?: number;
-  /** Untuk PRODUCT/SERVICE/CUSTOM: harga satuan. Untuk PPOB: nominal tagihan (base_amount) */
+  /** Harga jual satuan item (atau pokok transaksi pada catatan historis ber-adminFee) */
   unitPrice: number;
-  /** Khusus PPOB: biaya admin/jasa */
+  /** Opsional: biaya jasa/admin pada catatan transaksi historis */
   adminFee?: number;
 }
 
@@ -94,9 +94,11 @@ export interface LineCalcResult {
 }
 
 /**
- * Menghitung total baris, modal baris, dan laba baris sesuai aturan bisnis PRD Bagian 5:
- * - PRODUCT / SERVICE / CUSTOM: lineTotal = unitPrice * qty, lineProfit = (unitPrice - unitCost) * qty
- * - PPOB: lineTotal = (unitPrice + adminFee) * qty, lineProfit = adminFee * qty (pokok PPOB tidak dihitung sebagai laba)
+ * Menghitung total baris, modal baris, dan laba baris:
+ * - Seluruh 4 tipe item standar (PHYSICAL / DIGITAL / SERVICE / OTHER):
+ *   lineTotal = unitPrice * qty, lineProfit = lineTotal - lineCost
+ * - Kompatibilitas historis (bila adminFee > 0 pada catatan lama):
+ *   lineTotal = (unitPrice + adminFee) * qty, lineProfit = adminFee * qty
  */
 export function calculateLineAmounts(input: LineCalcInput): LineCalcResult {
   const qty = Math.max(1, toIntRupiah(input.qty));
@@ -104,7 +106,7 @@ export function calculateLineAmounts(input: LineCalcInput): LineCalcResult {
   const unitCost = Math.max(0, toIntRupiah(input.unitCost));
   const adminFee = Math.max(0, toIntRupiah(input.adminFee ?? 0));
 
-  if (input.itemType === 'PPOB') {
+  if (adminFee > 0) {
     return {
       lineTotal: (unitPrice + adminFee) * qty,
       lineCost: 0,
@@ -127,7 +129,7 @@ export function calculateLineAmounts(input: LineCalcInput): LineCalcResult {
 
 export interface CartTotalsResult {
   subtotal: number;
-  /** Bagian subtotal yang boleh dikenai diskon/voucher (tanpa pokok tagihan titipan PPOB) */
+  /** Bagian subtotal yang boleh dikenai diskon/voucher */
   discountableSubtotal: number;
   discountAmount: number;
   totalAmount: number;
@@ -139,7 +141,6 @@ export interface CartTotalsResult {
 
 /**
  * Menghitung ringkasan keranjang & laba transaksi (integer Rupiah).
- * Pokok tagihan PPOB adalah uang titipan pelanggan sehingga tidak dapat dipotong diskon/voucher.
  */
 export function calculateCartTotals(
   items: LineCalcInput[],
@@ -153,14 +154,15 @@ export function calculateCartTotals(
 
   for (const item of items) {
     const qty = Math.max(1, toIntRupiah(item.qty));
+    const adminFee = Math.max(0, toIntRupiah(item.adminFee ?? 0));
     const line = calculateLineAmounts(item);
     subtotal += line.lineTotal;
     totalCost += line.lineCost;
     grossProfit += line.lineProfit;
 
-    if (item.itemType === 'PPOB') {
+    if (adminFee > 0) {
       ppobPrincipalTotal += Math.max(0, toIntRupiah(item.unitPrice)) * qty;
-      ppobAdminFeeTotal += Math.max(0, toIntRupiah(item.adminFee ?? 0)) * qty;
+      ppobAdminFeeTotal += adminFee * qty;
     }
   }
 
@@ -179,6 +181,42 @@ export function calculateCartTotals(
     ppobPrincipalTotal,
     ppobAdminFeeTotal
   };
+}
+
+/**
+ * Menghasilkan daftar saran pecahan uang tunai cepat di atas total belanja (maksimal 5 pilihan),
+ * mendukung transaksi nominal kecil hingga besar secara adaptif.
+ */
+export function getQuickCashSuggestions(totalAmount: number): number[] {
+  const total = Math.max(0, toIntRupiah(totalAmount));
+  const standardNotes = [5000, 10000, 20000, 50000, 100000];
+  if (total <= 0) return standardNotes;
+
+  const ceilMultiple = (val: number, step: number) => {
+    const rem = val % step;
+    return rem === 0 ? val + step : val + (step - rem);
+  };
+
+  const candidates = new Set<number>();
+  for (const note of standardNotes) {
+    if (note > total) candidates.add(note);
+  }
+
+  const steps =
+    total < 100000
+      ? [5000, 10000, 20000, 50000, 100000]
+      : total < 1000000
+        ? [10000, 20000, 50000, 100000, 200000]
+        : [50000, 100000, 200000, 500000];
+
+  for (const step of steps) {
+    const next = ceilMultiple(total, step);
+    if (next > total) candidates.add(next);
+  }
+
+  return Array.from(candidates)
+    .sort((a, b) => a - b)
+    .slice(0, 5);
 }
 
 /**

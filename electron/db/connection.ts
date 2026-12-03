@@ -56,6 +56,11 @@ function runSafeMigrations(db: DatabaseSync): void {
       `ALTER TABLE store_settings ADD COLUMN remembered_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;`
     );
   }
+  if (!settingsColNames.has('allow_cashier_price_edit')) {
+    db.exec(
+      `ALTER TABLE store_settings ADD COLUMN allow_cashier_price_edit INTEGER NOT NULL DEFAULT 1;`
+    );
+  }
 
   // Migrasi kolom line_cost pada transaction_items untuk akurasi HPP lintas batch FIFO
   const txItemCols = db.prepare(`PRAGMA table_info(transaction_items)`).all() as Array<{
@@ -66,15 +71,369 @@ function runSafeMigrations(db: DatabaseSync): void {
     db.exec(`ALTER TABLE transaction_items ADD COLUMN line_cost INTEGER NOT NULL DEFAULT 0;`);
     db.exec(
       `UPDATE transaction_items
-       SET line_cost = CASE WHEN item_type = 'PPOB' THEN 0 ELSE unit_cost * qty END;`
+       SET line_cost = CASE WHEN item_type = 'PPOB' OR admin_fee > 0 THEN 0 ELSE unit_cost * qty END;`
     );
   }
 
   // Penyederhanaan metode pembayaran: konversi transaksi historis QRIS → TRANSFER secara aman
   db.exec(`UPDATE transactions SET payment_method = 'TRANSFER' WHERE payment_method = 'QRIS';`);
 
+  // Migrasi aman tipe item lama (PRODUCT/SERVICE/PPOB/CUSTOM) → 4 tipe general (PHYSICAL/DIGITAL/SERVICE/OTHER)
+  migrateItemTypeTables(db);
+
+  // Pastikan kolom is_passthrough ada pada transaction_items untuk akurasi laporan transaksi titipan historis (termasuk admin_fee = 0)
+  const postTxItemCols = db.prepare(`PRAGMA table_info(transaction_items)`).all() as Array<{
+    name: string;
+  }>;
+  const postTxItemColNames = new Set(postTxItemCols.map((c) => c.name));
+  if (!postTxItemColNames.has('is_passthrough')) {
+    db.exec(`ALTER TABLE transaction_items ADD COLUMN is_passthrough INTEGER NOT NULL DEFAULT 0;`);
+    db.exec(
+      `UPDATE transaction_items
+       SET is_passthrough = 1
+       WHERE admin_fee > 0
+          OR (item_type = 'DIGITAL' AND line_cost = 0 AND line_profit = 0 AND line_total > 0);`
+    );
+  }
+
+  // Migrasi aman tabel expenses (hapus CHECK statis) & sinkronisasi kategori biaya dinamis (expense_categories)
+  migrateExpensesAndCategories(db);
+
   // Migrasi stok produk lama ke stock_batches (FIFO) secara idempoten + merekonstruksi histori stock_logs bila tersedia
   migrateLegacyStockBatches(db);
+}
+
+function getTableDdl(db: DatabaseSync, tableName: string): string {
+  const row = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(tableName) as { sql?: string } | undefined;
+  return row?.sql ?? '';
+}
+
+function slugifySimple(name: string): string {
+  const base = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return base || 'kategori-biaya';
+}
+
+function migrateItemTypeTables(db: DatabaseSync): void {
+  const catDdl = getTableDdl(db, 'categories');
+  const prodDdl = getTableDdl(db, 'products');
+  const txItemDdl = getTableDdl(db, 'transaction_items');
+
+  const rebuildCategories = Boolean(catDdl && !catDdl.includes("'PHYSICAL'"));
+  const rebuildProducts = Boolean(prodDdl && !prodDdl.includes("'PHYSICAL'"));
+  const rebuildTxItems = Boolean(txItemDdl && !txItemDdl.includes("'PHYSICAL'"));
+
+  if (!rebuildCategories && !rebuildProducts && !rebuildTxItems) {
+    return;
+  }
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (rebuildCategories) {
+        db.exec(`
+          CREATE TABLE categories_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            slug TEXT NOT NULL UNIQUE,
+            default_item_type TEXT NOT NULL CHECK (default_item_type IN ('PHYSICAL', 'DIGITAL', 'SERVICE', 'OTHER')),
+            default_margin_type TEXT NOT NULL DEFAULT 'PERCENT' CHECK (default_margin_type IN ('MANUAL', 'PERCENT', 'FIXED')),
+            default_margin_value INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0
+          );
+          INSERT INTO categories_new (
+            id, name, slug, default_item_type, default_margin_type, default_margin_value, sort_order
+          )
+          SELECT
+            id,
+            name,
+            slug,
+            CASE default_item_type
+              WHEN 'PRODUCT' THEN 'PHYSICAL'
+              WHEN 'PHYSICAL' THEN 'PHYSICAL'
+              WHEN 'PPOB' THEN 'DIGITAL'
+              WHEN 'DIGITAL' THEN 'DIGITAL'
+              WHEN 'SERVICE' THEN 'SERVICE'
+              ELSE 'OTHER'
+            END,
+            default_margin_type,
+            default_margin_value,
+            sort_order
+          FROM categories;
+          DROP TABLE categories;
+          ALTER TABLE categories_new RENAME TO categories;
+        `);
+      }
+
+      if (rebuildProducts) {
+        db.exec(`
+          CREATE TABLE products_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sku TEXT UNIQUE,
+            name TEXT NOT NULL,
+            category_id INTEGER NOT NULL,
+            item_type TEXT NOT NULL CHECK (item_type IN ('PHYSICAL', 'DIGITAL', 'SERVICE', 'OTHER')),
+            unit TEXT NOT NULL DEFAULT 'pcs',
+            cost_price INTEGER NOT NULL DEFAULT 0,
+            margin_type TEXT NOT NULL DEFAULT 'MANUAL' CHECK (margin_type IN ('MANUAL', 'PERCENT', 'FIXED')),
+            margin_value INTEGER NOT NULL DEFAULT 0,
+            sell_price INTEGER NOT NULL DEFAULT 0,
+            track_stock INTEGER NOT NULL DEFAULT 0,
+            stock INTEGER NOT NULL DEFAULT 0,
+            min_stock INTEGER NOT NULL DEFAULT 5,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (category_id) REFERENCES categories(id)
+          );
+          INSERT INTO products_new (
+            id, sku, name, category_id, item_type, unit, cost_price, margin_type, margin_value,
+            sell_price, track_stock, stock, min_stock, is_active, created_at, updated_at
+          )
+          SELECT
+            id,
+            sku,
+            name,
+            category_id,
+            CASE item_type
+              WHEN 'PRODUCT' THEN 'PHYSICAL'
+              WHEN 'PHYSICAL' THEN 'PHYSICAL'
+              WHEN 'PPOB' THEN 'DIGITAL'
+              WHEN 'DIGITAL' THEN 'DIGITAL'
+              WHEN 'SERVICE' THEN 'SERVICE'
+              ELSE 'OTHER'
+            END,
+            unit,
+            cost_price,
+            margin_type,
+            margin_value,
+            sell_price,
+            track_stock,
+            stock,
+            min_stock,
+            is_active,
+            created_at,
+            updated_at
+          FROM products;
+          DROP TABLE products;
+          ALTER TABLE products_new RENAME TO products;
+          CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
+          CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active);
+          CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku);
+        `);
+      }
+
+      if (rebuildTxItems) {
+        const txItemColsBefore = db
+          .prepare(`PRAGMA table_info(transaction_items)`)
+          .all() as Array<{ name: string }>;
+        const hasPassthroughBefore = txItemColsBefore.some((c) => c.name === 'is_passthrough');
+        const passthroughExpr = hasPassthroughBefore
+          ? `CASE WHEN item_type = 'PPOB' OR admin_fee > 0 OR is_passthrough = 1 THEN 1 ELSE 0 END`
+          : `CASE WHEN item_type = 'PPOB' OR admin_fee > 0 THEN 1 ELSE 0 END`;
+
+        db.exec(`
+          CREATE TABLE transaction_items_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            transaction_id INTEGER NOT NULL,
+            product_id INTEGER,
+            item_name TEXT NOT NULL,
+            category_name TEXT NOT NULL,
+            item_type TEXT NOT NULL CHECK (item_type IN ('PHYSICAL', 'DIGITAL', 'SERVICE', 'OTHER')),
+            qty INTEGER NOT NULL,
+            unit_cost INTEGER NOT NULL DEFAULT 0,
+            line_cost INTEGER NOT NULL DEFAULT 0,
+            unit_price INTEGER NOT NULL,
+            admin_fee INTEGER NOT NULL DEFAULT 0,
+            is_passthrough INTEGER NOT NULL DEFAULT 0,
+            line_total INTEGER NOT NULL,
+            line_profit INTEGER NOT NULL,
+            item_note TEXT,
+            FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+            FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+          );
+          INSERT INTO transaction_items_new (
+            id, transaction_id, product_id, item_name, category_name, item_type,
+            qty, unit_cost, line_cost, unit_price, admin_fee, is_passthrough, line_total, line_profit, item_note
+          )
+          SELECT
+            id,
+            transaction_id,
+            product_id,
+            item_name,
+            category_name,
+            CASE item_type
+              WHEN 'PRODUCT' THEN 'PHYSICAL'
+              WHEN 'PHYSICAL' THEN 'PHYSICAL'
+              WHEN 'PPOB' THEN 'DIGITAL'
+              WHEN 'DIGITAL' THEN 'DIGITAL'
+              WHEN 'SERVICE' THEN 'SERVICE'
+              ELSE 'OTHER'
+            END,
+            qty,
+            unit_cost,
+            line_cost,
+            unit_price,
+            admin_fee,
+            ${passthroughExpr},
+            line_total,
+            line_profit,
+            item_note
+          FROM transaction_items;
+          DROP TABLE transaction_items;
+          ALTER TABLE transaction_items_new RENAME TO transaction_items;
+          CREATE INDEX IF NOT EXISTS idx_tx_items_tx_id ON transaction_items(transaction_id);
+        `);
+      }
+
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
+function migrateExpensesAndCategories(db: DatabaseSync): void {
+  const expDdl = getTableDdl(db, 'expenses');
+  const expCols = db.prepare(`PRAGMA table_info(expenses)`).all() as Array<{ name: string }>;
+  const expColNames = new Set(expCols.map((c) => c.name));
+
+  const hasStaticCategoryCheck = /CHECK\s*\(\s*category\s+IN/i.test(expDdl);
+  const needsExpensesRebuild = !expColNames.has('expense_category_id') || hasStaticCategoryCheck;
+
+  if (needsExpensesRebuild) {
+    const selectCatIdExpr = expColNames.has('expense_category_id') ? 'expense_category_id' : 'NULL';
+
+    db.exec('PRAGMA foreign_keys = OFF;');
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec(`
+          CREATE TABLE expenses_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            expense_date TEXT NOT NULL,
+            expense_category_id INTEGER,
+            category TEXT NOT NULL,
+            payment_method TEXT NOT NULL DEFAULT 'CASH' CHECK (payment_method IN ('CASH', 'TRANSFER')),
+            amount INTEGER NOT NULL CHECK (amount > 0),
+            description TEXT NOT NULL,
+            user_id INTEGER,
+            user_name TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            FOREIGN KEY (expense_category_id) REFERENCES expense_categories(id) ON DELETE SET NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+          );
+          INSERT INTO expenses_new (
+            id, expense_date, expense_category_id, category, payment_method,
+            amount, description, user_id, user_name, created_at
+          )
+          SELECT
+            id,
+            expense_date,
+            ${selectCatIdExpr},
+            CASE category
+              WHEN 'OPERATIONAL_PRINT' THEN 'Perlengkapan Operasional'
+              WHEN 'UTILITIES' THEN 'Listrik & Internet'
+              WHEN 'SALARY' THEN 'Gaji Karyawan'
+              WHEN 'RENT_MAINTENANCE' THEN 'Sewa & Perawatan'
+              WHEN 'OTHER' THEN 'Biaya Lainnya'
+              ELSE category
+            END,
+            CASE WHEN payment_method = 'TRANSFER' THEN 'TRANSFER' ELSE 'CASH' END,
+            amount,
+            description,
+            user_id,
+            user_name,
+            created_at
+          FROM expenses;
+          DROP TABLE expenses;
+          ALTER TABLE expenses_new RENAME TO expenses;
+          CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);
+        `);
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_expenses_category_id ON expenses(expense_category_id);`);
+
+  // Sinkronkan kategori dari baris expenses yang belum tertaut ke expense_categories
+  const unlinkedCategories = db
+    .prepare(
+      `SELECT DISTINCT trim(category) AS catName
+       FROM expenses
+       WHERE category != 'STOCK_PURCHASE'
+         AND trim(category) != ''
+         AND expense_category_id IS NULL
+       ORDER BY id ASC`
+    )
+    .all() as Array<{ catName: string }>;
+
+  if (unlinkedCategories.length === 0) {
+    return;
+  }
+
+  const findCatByName = db.prepare(
+    `SELECT id, name FROM expense_categories WHERE lower(name) = lower(?)`
+  );
+  const findCatBySlug = db.prepare(`SELECT id FROM expense_categories WHERE slug = ?`);
+  const getMaxOrder = db.prepare(
+    `SELECT COALESCE(MAX(sort_order), 0) AS maxOrder FROM expense_categories`
+  );
+  const insertExpenseCat = db.prepare(
+    `INSERT INTO expense_categories (name, slug, sort_order) VALUES (?, ?, ?)`
+  );
+  const linkExpensesStmt = db.prepare(
+    `UPDATE expenses
+     SET expense_category_id = ?, category = ?
+     WHERE expense_category_id IS NULL
+       AND category != 'STOCK_PURCHASE'
+       AND lower(trim(category)) = lower(?)`
+  );
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const row of unlinkedCategories) {
+      const cleanName = row.catName.trim();
+      if (!cleanName || cleanName.toUpperCase() === 'STOCK_PURCHASE') continue;
+
+      let existing = findCatByName.get(cleanName) as { id: number; name: string } | undefined;
+      if (!existing) {
+        const baseSlug = slugifySimple(cleanName);
+        let slug = baseSlug;
+        let suffix = 2;
+        while (findCatBySlug.get(slug)) {
+          slug = `${baseSlug}-${suffix}`;
+          suffix += 1;
+        }
+        const maxOrder = Number(
+          (getMaxOrder.get() as { maxOrder: number } | undefined)?.maxOrder ?? 0
+        );
+        const res = insertExpenseCat.run(cleanName, slug, maxOrder + 1);
+        existing = { id: Number(res.lastInsertRowid), name: cleanName };
+      }
+
+      linkExpensesStmt.run(existing.id, existing.name, cleanName);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 function migrateLegacyStockBatches(db: DatabaseSync): void {

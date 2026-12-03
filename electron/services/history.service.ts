@@ -144,7 +144,7 @@ export function getTransactionDetail(
 /**
  * Pembatalan transaksi (Void) — KHUSUS OWNER (atomik BEGIN IMMEDIATE ... COMMIT):
  * - Mengubah status menjadi VOID + menyimpan alasan & petugas void
- * - Mengembalikan stok barang ATK (track_stock = 1) + menulis stock_logs (IN / VOID_RETURN)
+ * - Mengembalikan stok produk berpelacakan stok (track_stock = 1) + menulis stock_logs (IN / VOID_RETURN)
  * - Mencatat TX_VOID di activity_logs
  */
 export function voidTransaction(
@@ -200,13 +200,13 @@ export function voidTransaction(
       throw new Error(`Transaksi ${tx.invoice_number} sudah pernah dibatalkan.`);
     }
 
-    // Kembalikan stok berdasarkan catatan pemotongan aktual saat penjualan (stock_logs SALE)
+    // Kembalikan stok berdasarkan catatan pemotongan aktual saat penjualan (stock_logs SALE) khusus produk yang masih melacak stok
     const saleDeductions = db
       .prepare(
         `SELECT sl.product_id, ABS(sl.change_qty) AS qty, sl.unit_cost_snapshot AS unit_cost, p.stock
          FROM stock_logs sl
          JOIN products p ON p.id = sl.product_id
-         WHERE sl.reason = 'SALE' AND sl.reference_id = ?
+         WHERE sl.reason = 'SALE' AND sl.reference_id = ? AND p.track_stock = 1
          ORDER BY sl.id ASC`
       )
       .all(transactionId) as Array<{

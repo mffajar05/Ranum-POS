@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type {
+  ItemType,
+  MarginType,
   OwnerProduct,
   ProductCreateInput,
   ProductUpdateInput,
@@ -7,8 +9,15 @@ import type {
 } from '../../src/types/pos';
 import { toIntRupiah } from '../../src/lib/calculations';
 import { logActivity } from './audit.service';
-import { createStockBatch, getOwnerProductWithFifoById } from './fifo.service';
+import {
+  consumeStockFifo,
+  createStockBatch,
+  getOwnerProductWithFifoById
+} from './fifo.service';
 import { requireOwner } from './rbac.service';
+
+const VALID_ITEM_TYPES = new Set<ItemType>(['PHYSICAL', 'DIGITAL', 'SERVICE', 'OTHER']);
+const VALID_MARGIN_TYPES = new Set<MarginType>(['MANUAL', 'PERCENT', 'FIXED']);
 
 function normalizeSku(raw?: string | null): string | null {
   if (!raw) return null;
@@ -33,10 +42,17 @@ export function createProduct(
   const costPrice = Math.max(0, toIntRupiah(input.costPrice));
   const marginValue = Math.max(0, toIntRupiah(input.marginValue));
   const sellPrice = Math.max(0, toIntRupiah(input.sellPrice));
-  const trackStock = input.itemType === 'PRODUCT' && input.trackStock ? 1 : 0;
+  const canTrackStock = input.itemType === 'PHYSICAL' || input.itemType === 'DIGITAL';
+  const trackStock = canTrackStock && input.trackStock ? 1 : 0;
   const initialStock = trackStock === 1 ? Math.max(0, toIntRupiah(input.stock)) : 0;
   const minStock = trackStock === 1 ? Math.max(0, toIntRupiah(input.minStock)) : 0;
 
+  if (!VALID_ITEM_TYPES.has(input.itemType)) {
+    throw new Error('Tipe item produk tidak valid.');
+  }
+  if (!VALID_MARGIN_TYPES.has(input.marginType)) {
+    throw new Error('Cara hitung keuntungan (margin) tidak valid.');
+  }
   if (name.length < 2) {
     throw new Error('Nama produk/layanan minimal 2 karakter.');
   }
@@ -145,9 +161,16 @@ export function updateProduct(
   const costPrice = Math.max(0, toIntRupiah(input.costPrice));
   const marginValue = Math.max(0, toIntRupiah(input.marginValue));
   const sellPrice = Math.max(0, toIntRupiah(input.sellPrice));
-  const trackStock = input.itemType === 'PRODUCT' && input.trackStock ? 1 : 0;
+  const canTrackStock = input.itemType === 'PHYSICAL' || input.itemType === 'DIGITAL';
+  const trackStock = canTrackStock && input.trackStock ? 1 : 0;
   const minStock = trackStock === 1 ? Math.max(0, toIntRupiah(input.minStock)) : 0;
 
+  if (!VALID_ITEM_TYPES.has(input.itemType)) {
+    throw new Error('Tipe item produk tidak valid.');
+  }
+  if (!VALID_MARGIN_TYPES.has(input.marginType)) {
+    throw new Error('Cara hitung keuntungan (margin) tidak valid.');
+  }
   if (name.length < 2) {
     throw new Error('Nama produk/layanan minimal 2 karakter.');
   }
@@ -191,8 +214,55 @@ export function updateProduct(
       input.id
     );
 
-    // Bila produk baru diaktifkan pelacakan stoknya dan sudah memiliki stok > 0 tanpa batch, sinkronkan batch FIFO
-    if (trackStock === 1 && existing.stock > 0) {
+    // Bila pelacakan stok dimatikan (1 → 0), nolkan sisa stok & batch FIFO dengan jejak audit di Kartu Stok
+    let clearedStockOnDisable = 0;
+    if (existing.track_stock === 1 && trackStock === 0) {
+      if (existing.stock > 0) {
+        const fifoOut = consumeStockFifo(db, input.id, existing.stock, existing.cost_price);
+        db.prepare(
+          `UPDATE stock_batches SET qty_remaining = 0 WHERE product_id = ? AND qty_remaining > 0`
+        ).run(input.id);
+        db.prepare(`UPDATE products SET stock = 0 WHERE id = ?`).run(input.id);
+        db.prepare(
+          `INSERT INTO stock_logs
+            (product_id, user_id, user_name, direction, stock_before, change_qty, stock_after,
+             unit_cost_snapshot, reason, note)
+           VALUES (?, ?, ?, 'ADJUST', ?, ?, 0, ?, 'ADJUSTMENT', 'Pelacakan stok dinonaktifkan — sisa stok dinolkan')`
+        ).run(
+          input.id,
+          owner.id,
+          owner.full_name,
+          existing.stock,
+          -existing.stock,
+          fifoOut.weightedUnitCost
+        );
+        clearedStockOnDisable = existing.stock;
+      } else if (existing.stock < 0) {
+        db.prepare(
+          `UPDATE stock_batches SET qty_remaining = 0 WHERE product_id = ? AND qty_remaining > 0`
+        ).run(input.id);
+        db.prepare(`UPDATE products SET stock = 0 WHERE id = ?`).run(input.id);
+        db.prepare(
+          `INSERT INTO stock_logs
+            (product_id, user_id, user_name, direction, stock_before, change_qty, stock_after,
+             unit_cost_snapshot, reason, note)
+           VALUES (?, ?, ?, 'ADJUST', ?, ?, 0, ?, 'ADJUSTMENT', 'Pelacakan stok dinonaktifkan — stok minus dinolkan')`
+        ).run(
+          input.id,
+          owner.id,
+          owner.full_name,
+          existing.stock,
+          -existing.stock,
+          existing.cost_price
+        );
+        clearedStockOnDisable = existing.stock;
+      } else {
+        db.prepare(
+          `UPDATE stock_batches SET qty_remaining = 0 WHERE product_id = ? AND qty_remaining > 0`
+        ).run(input.id);
+      }
+    } else if (trackStock === 1 && existing.stock > 0) {
+      // Bila produk baru diaktifkan pelacakan stoknya dan sudah memiliki stok > 0 tanpa batch, sinkronkan batch FIFO
       const remRow = db
         .prepare(
           `SELECT COALESCE(SUM(qty_remaining), 0) AS totalRem
@@ -224,18 +294,25 @@ export function updateProduct(
       metadata: {
         before: {
           name: existing.name,
+          item_type: existing.item_type,
           cost_price: existing.cost_price,
           margin_type: existing.margin_type,
           margin_value: existing.margin_value,
-          sell_price: existing.sell_price
+          sell_price: existing.sell_price,
+          track_stock: existing.track_stock,
+          stock: existing.stock
         },
         after: {
           name,
+          item_type: input.itemType,
           cost_price: costPrice,
           margin_type: input.marginType,
           margin_value: marginValue,
-          sell_price: sellPrice
-        }
+          sell_price: sellPrice,
+          track_stock: trackStock,
+          stock: existing.track_stock === 1 && trackStock === 0 ? 0 : existing.stock
+        },
+        ...(clearedStockOnDisable !== 0 ? { clearedStockOnDisable } : {})
       }
     });
 

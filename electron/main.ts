@@ -9,6 +9,8 @@ import type {
   CategoryUpdateInput,
   CheckoutInput,
   CreateUserInput,
+  ExpenseCategoryCreateInput,
+  ExpenseCategoryUpdateInput,
   ExpenseCreateInput,
   ExpenseFilter,
   ExpenseUpdateInput,
@@ -59,11 +61,15 @@ import {
 } from './services/excel.service';
 import {
   createExpense,
+  createExpenseCategory,
   deleteExpense,
+  deleteExpenseCategory,
   getFinanceExportBundle,
   getFinanceReport,
+  listExpenseCategories,
   listExpenses,
-  updateExpense
+  updateExpense,
+  updateExpenseCategory
 } from './services/finance.service';
 import {
   getTransactionDetail,
@@ -600,6 +606,49 @@ function registerIpcHandlers(): void {
     try {
       const { db } = ensureDb();
       deleteExpense(db, currentSessionUser, expenseId);
+      return ok(null);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('pos:listExpenseCategories', async () => {
+    try {
+      const { db } = ensureDb();
+      return ok(listExpenseCategories(db, currentSessionUser));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle(
+    'pos:createExpenseCategory',
+    async (_event, input: ExpenseCategoryCreateInput) => {
+      try {
+        const { db } = ensureDb();
+        return ok(createExpenseCategory(db, currentSessionUser, input));
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'pos:updateExpenseCategory',
+    async (_event, input: ExpenseCategoryUpdateInput) => {
+      try {
+        const { db } = ensureDb();
+        return ok(updateExpenseCategory(db, currentSessionUser, input));
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle('pos:deleteExpenseCategory', async (_event, categoryId: number) => {
+    try {
+      const { db } = ensureDb();
+      deleteExpenseCategory(db, currentSessionUser, categoryId);
       return ok(null);
     } catch (err) {
       return fail(err);

@@ -2,13 +2,13 @@ import type { RefObject } from 'react';
 import {
   AlertTriangle,
   Barcode,
+  Briefcase,
   FileText,
   Package,
   Plus,
-  Printer,
   Search,
-  Sparkles,
-  Wifi
+  Smartphone,
+  Sparkles
 } from 'lucide-react';
 import type { Category, ItemType, OwnerProduct, PublicProduct } from '@/types/pos';
 import { formatRupiah } from '@/lib/format';
@@ -30,12 +30,12 @@ interface ProductGridProps {
 
 function CategoryBadgeIcon({ type }: { type: ItemType }) {
   switch (type) {
-    case 'PRODUCT':
+    case 'PHYSICAL':
       return <Package className="h-3.5 w-3.5" />;
+    case 'DIGITAL':
+      return <Smartphone className="h-3.5 w-3.5" />;
     case 'SERVICE':
-      return <Printer className="h-3.5 w-3.5" />;
-    case 'PPOB':
-      return <Wifi className="h-3.5 w-3.5" />;
+      return <Briefcase className="h-3.5 w-3.5" />;
     default:
       return <Sparkles className="h-3.5 w-3.5" />;
   }
@@ -43,12 +43,12 @@ function CategoryBadgeIcon({ type }: { type: ItemType }) {
 
 function getBadgeColor(type: ItemType): string {
   switch (type) {
-    case 'PRODUCT':
+    case 'PHYSICAL':
       return 'bg-accent-periwinkle/20 text-brand-navy';
+    case 'DIGITAL':
+      return 'bg-accent-mustard/30 text-text-primary';
     case 'SERVICE':
       return 'bg-accent-teal/15 text-accent-teal';
-    case 'PPOB':
-      return 'bg-accent-mustard/30 text-text-primary';
     default:
       return 'bg-subtle text-text-muted';
   }
@@ -196,9 +196,7 @@ export function ProductGrid({
 
                   <div className="mt-3 flex items-baseline justify-between border-t border-border-soft/70 pt-2.5">
                     <span className="text-base font-bold text-brand-navy tabular-nums">
-                      {item.item_type === 'PPOB'
-                        ? `Admin ${formatRupiah(item.sell_price)}`
-                        : formatRupiah(item.sell_price)}
+                      {formatRupiah(item.sell_price)}
                     </span>
                     <span className="text-[11px] text-text-muted">/{item.unit}</span>
                   </div>

@@ -6,6 +6,8 @@ import type {
   CategoryUpdateInput,
   CheckoutInput,
   CreateUserInput,
+  ExpenseCategoryCreateInput,
+  ExpenseCategoryUpdateInput,
   ExpenseCreateInput,
   ExpenseFilter,
   ExpenseUpdateInput,
@@ -92,6 +94,13 @@ const posApi: PosIpcApi = {
   createExpense: (input: ExpenseCreateInput) => ipcRenderer.invoke('pos:createExpense', input),
   updateExpense: (input: ExpenseUpdateInput) => ipcRenderer.invoke('pos:updateExpense', input),
   deleteExpense: (expenseId: number) => ipcRenderer.invoke('pos:deleteExpense', expenseId),
+  listExpenseCategories: () => ipcRenderer.invoke('pos:listExpenseCategories'),
+  createExpenseCategory: (input: ExpenseCategoryCreateInput) =>
+    ipcRenderer.invoke('pos:createExpenseCategory', input),
+  updateExpenseCategory: (input: ExpenseCategoryUpdateInput) =>
+    ipcRenderer.invoke('pos:updateExpenseCategory', input),
+  deleteExpenseCategory: (categoryId: number) =>
+    ipcRenderer.invoke('pos:deleteExpenseCategory', categoryId),
 
   // Fase 4 — Pengaturan Lengkap, Reset Password & Backup/Restore
   listSystemPrinters: () => ipcRenderer.invoke('pos:listSystemPrinters'),

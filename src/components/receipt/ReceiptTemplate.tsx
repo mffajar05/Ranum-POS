@@ -64,10 +64,10 @@ export function ReceiptTemplate({ transaction, settings }: ReceiptTemplateProps)
             <p className="font-semibold text-black">{item.item_name}</p>
             <div className="flex justify-between gap-2 tabular-nums">
               <span className="text-slate-600">
-                {item.item_type === 'PPOB'
+                {item.admin_fee > 0
                   ? item.qty > 1
-                    ? `${item.qty} x (Tagihan ${formatRupiah(item.unit_price)} + Adm ${formatRupiah(item.admin_fee)})`
-                    : `Tagihan ${formatRupiah(item.unit_price)} + Adm ${formatRupiah(item.admin_fee)}`
+                    ? `${item.qty} x (Pokok ${formatRupiah(item.unit_price)} + Adm ${formatRupiah(item.admin_fee)})`
+                    : `Pokok ${formatRupiah(item.unit_price)} + Adm ${formatRupiah(item.admin_fee)}`
                   : `${item.qty} x ${formatRupiah(item.unit_price)}`}
               </span>
               <span className="font-semibold text-black">{formatRupiah(item.line_total)}</span>

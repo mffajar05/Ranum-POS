@@ -37,7 +37,7 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
       role: 'CASHIER'
     });
 
-    const atkCat = db.prepare(`SELECT id FROM categories WHERE slug = 'atk'`).get() as {
+    const atkCat = db.prepare(`SELECT id FROM categories WHERE slug = 'produk-fisik'`).get() as {
       id: number;
     };
     const supPrega = createSupplier(db, owner, { name: 'Prega', phone: '08129405889' });
@@ -47,7 +47,7 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
     const hvs = createProduct(db, owner, {
       name: 'Kertas HVS A4',
       categoryId: atkCat.id,
-      itemType: 'PRODUCT',
+      itemType: 'PHYSICAL',
       unit: 'pcs',
       costPrice: 1000,
       marginType: 'PERCENT',
@@ -61,7 +61,7 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
     createProduct(db, owner, {
       name: 'Pulpen',
       categoryId: atkCat.id,
-      itemType: 'PRODUCT',
+      itemType: 'PHYSICAL',
       unit: 'pcs',
       costPrice: 2000,
       marginType: 'PERCENT',
@@ -79,7 +79,7 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
           productId: hvs.id,
           itemName: hvs.name,
           categoryName: 'ATK',
-          itemType: 'PRODUCT',
+          itemType: 'PHYSICAL',
           qty: 2,
           unitPrice: 2000
         }
@@ -135,7 +135,7 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
           productId: hvs.id,
           itemName: hvs.name,
           categoryName: 'ATK',
-          itemType: 'PRODUCT',
+          itemType: 'PHYSICAL',
           qty: 15,
           unitPrice: 2000
         }
@@ -220,7 +220,7 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
     const prod = createProduct(db, owner, {
       name: 'Spidol Snowman',
       categoryId: cat.id,
-      itemType: 'PRODUCT',
+      itemType: 'PHYSICAL',
       unit: 'pcs',
       costPrice: 5000,
       marginType: 'FIXED',
@@ -247,7 +247,7 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
       id: prod.id,
       name: prod.name,
       categoryId: cat.id,
-      itemType: 'PRODUCT',
+      itemType: 'PHYSICAL',
       unit: 'pcs',
       costPrice: 5500,
       marginType: 'FIXED',
@@ -284,7 +284,7 @@ describe('Sistem Persediaan FIFO, Pemisahan Harga Beli & Jual, dan Akuntansi Beb
           productId: prod.id,
           itemName: prod.name,
           categoryName: 'ATK',
-          itemType: 'PRODUCT',
+          itemType: 'PHYSICAL',
           qty: 10,
           unitPrice: 8000
         }

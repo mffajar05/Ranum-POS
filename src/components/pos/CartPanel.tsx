@@ -26,12 +26,14 @@ import { NumberInput } from '@/components/ui/NumberInput';
 interface CartPanelProps {
   userRole: UserRole;
   allowCashierDiscount: boolean;
+  allowCashierPriceEdit?: boolean;
   onOpenPayment: () => void;
 }
 
 export function CartPanel({
   userRole,
   allowCashierDiscount,
+  allowCashierPriceEdit = true,
   onOpenPayment
 }: CartPanelProps) {
   const items = useCartStore((s) => s.items);
@@ -98,7 +100,7 @@ export function CartPanel({
     }
     if (discountableSubtotal <= 0 && preTotals.ppobPrincipalTotal > 0) {
       showToast(
-        'Voucher tidak dapat memotong pokok tagihan pembayaran online (PPOB).',
+        'Voucher tidak dapat memotong pokok transaksi titipan tanpa biaya layanan atau produk.',
         'warning'
       );
       return;
@@ -163,12 +165,15 @@ export function CartPanel({
               unitPrice: item.unitPrice,
               adminFee: item.adminFee
             });
-            // Harga ATK (PRODUCT) terkunci untuk CASHIER; SERVICE/CUSTOM boleh disesuaikan
-            const isPriceLocked = item.itemType === 'PRODUCT' && userRole === 'CASHIER';
-            const canEditPrice =
-              item.itemType === 'SERVICE' ||
-              item.itemType === 'CUSTOM' ||
-              (item.itemType === 'PRODUCT' && userRole === 'OWNER');
+            // Produk Fisik & Digital katalog terkunci untuk CASHIER; Jasa/Lainnya mengikuti kebijakan toko
+            const isCatalogItem = item.productId !== null;
+            const isFixedCatalogType =
+              item.itemType === 'PHYSICAL' || item.itemType === 'DIGITAL';
+            const isPriceLocked =
+              userRole === 'CASHIER' &&
+              isCatalogItem &&
+              (isFixedCatalogType || !allowCashierPriceEdit);
+            const canEditPrice = !isPriceLocked;
             const isHighlighted = lastHighlightedKey === item.key;
             const exceedsStock =
               Boolean(item.trackStock) &&
@@ -185,9 +190,9 @@ export function CartPanel({
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold text-text-primary">{item.itemName}</p>
-                    {item.itemType === 'PPOB' ? (
+                    {item.adminFee > 0 ? (
                       <p className="mt-0.5 text-[11px] text-text-muted tabular-nums">
-                        Tagihan {formatRupiah(item.unitPrice)} + Admin{' '}
+                        Pokok {formatRupiah(item.unitPrice)} + Admin{' '}
                         {formatRupiah(item.adminFee)}
                       </p>
                     ) : (
@@ -212,7 +217,7 @@ export function CartPanel({
                             {isPriceLocked && (
                               <Lock
                                 className="h-3 w-3 text-text-muted/70"
-                                aria-label="Harga ATK terkunci"
+                                aria-label="Harga produk terkunci"
                               />
                             )}
                           </span>
@@ -302,7 +307,7 @@ export function CartPanel({
                     type="text"
                     value={item.itemNote}
                     onChange={(e) => updateItemNote(item.key, e.target.value)}
-                    placeholder="Catatan item (misal: no. tujuan / cetak bolak-balik)..."
+                    placeholder="Catatan item (misal: ukuran, warna, tipe, spesifikasi)..."
                     className="input-ranum mt-2 w-full px-2.5 py-1.5 text-xs"
                   />
                 )}

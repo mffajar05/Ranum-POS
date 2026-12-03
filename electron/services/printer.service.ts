@@ -29,10 +29,10 @@ export function buildReceiptHtml(tx: TransactionDetail, settings: StoreSettings)
   const itemsHtml = tx.items
     .map((item) => {
       const detailLine =
-        item.item_type === 'PPOB'
+        item.admin_fee > 0
           ? item.qty > 1
-            ? `${item.qty} x (Tagihan ${formatRupiah(item.unit_price)} + Admin ${formatRupiah(item.admin_fee)})`
-            : `Tagihan ${formatRupiah(item.unit_price)} + Admin ${formatRupiah(item.admin_fee)}`
+            ? `${item.qty} x (Pokok ${formatRupiah(item.unit_price)} + Admin ${formatRupiah(item.admin_fee)})`
+            : `Pokok ${formatRupiah(item.unit_price)} + Admin ${formatRupiah(item.admin_fee)}`
           : `${item.qty} x ${formatRupiah(item.unit_price)}`;
 
       const noteLine = item.item_note
@@ -183,11 +183,11 @@ export function prepareTestReceiptForPrint(
     cashier_name: owner.full_name,
     status: 'COMPLETED',
     payment_method: 'CASH',
-    subtotal: 8000,
+    subtotal: 35000,
     discount_amount: 0,
-    total_amount: 8000,
-    paid_amount: 10000,
-    change_amount: 2000,
+    total_amount: 35000,
+    paid_amount: 50000,
+    change_amount: 15000,
     notes: 'Tes cetak printer thermal',
     void_reason: null,
     voided_by_name: null,
@@ -199,26 +199,26 @@ export function prepareTestReceiptForPrint(
         id: 1,
         transaction_id: 0,
         product_id: null,
-        item_name: 'Pulpen Standard AE7',
-        category_name: 'ATK',
-        item_type: 'PRODUCT',
+        item_name: 'Contoh Produk Fisik',
+        category_name: 'Produk Fisik',
+        item_type: 'PHYSICAL',
         qty: 1,
-        unit_price: 3000,
+        unit_price: 15000,
         admin_fee: 0,
-        line_total: 3000,
+        line_total: 15000,
         item_note: null
       },
       {
         id: 2,
         transaction_id: 0,
         product_id: null,
-        item_name: 'Print Hitam Putih A4',
-        category_name: 'Print',
+        item_name: 'Contoh Layanan Jasa',
+        category_name: 'Jasa',
         item_type: 'SERVICE',
-        qty: 10,
-        unit_price: 500,
+        qty: 1,
+        unit_price: 20000,
         admin_fee: 0,
-        line_total: 5000,
+        line_total: 20000,
         item_note: 'Tes koneksi printer berhasil'
       }
     ]

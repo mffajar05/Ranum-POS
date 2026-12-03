@@ -26,6 +26,7 @@
     "src/lib/rbac.ts",
     "src/lib/calculations.ts",
     "src/lib/audit.ts",
+    "src/store/useCartStore.ts",
     "tests/**/*"
   ]
 }

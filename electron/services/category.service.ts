@@ -11,7 +11,7 @@ import { toIntRupiah } from '../../src/lib/calculations';
 import { logActivity } from './audit.service';
 import { requireOwner } from './rbac.service';
 
-const VALID_ITEM_TYPES = new Set<ItemType>(['PRODUCT', 'SERVICE', 'PPOB', 'CUSTOM']);
+const VALID_ITEM_TYPES = new Set<ItemType>(['PHYSICAL', 'DIGITAL', 'SERVICE', 'OTHER']);
 const VALID_MARGIN_TYPES = new Set<MarginType>(['MANUAL', 'PERCENT', 'FIXED']);
 
 function slugifyCategoryName(name: string): string {

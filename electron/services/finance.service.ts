@@ -1,7 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type {
   CashierDepositRow,
-  ExpenseCategory,
+  ExpenseCategoryCreateInput,
+  ExpenseCategoryRecord,
+  ExpenseCategorySummaryRow,
+  ExpenseCategoryUpdateInput,
   ExpenseCreateInput,
   ExpenseFilter,
   ExpenseItem,
@@ -20,22 +23,348 @@ import { getStoreSettings } from './auth.service';
 import { requireOwner } from './rbac.service';
 import { getStockSummary } from './stock.service';
 
-export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
-  OPERATIONAL_PRINT: 'Kebutuhan Cetak & Fotokopi',
+const LEGACY_EXPENSE_CATEGORY_ALIASES: Record<string, string> = {
+  OPERATIONAL_PRINT: 'Perlengkapan Operasional',
   UTILITIES: 'Listrik & Internet',
   SALARY: 'Gaji Karyawan',
-  RENT_MAINTENANCE: 'Sewa & Perawatan Toko',
+  RENT_MAINTENANCE: 'Sewa & Perawatan',
   OTHER: 'Biaya Lainnya'
 };
 
-const VALID_EXPENSE_CATEGORIES = new Set<string>(Object.keys(EXPENSE_CATEGORY_LABELS));
+/**
+ * Memprioritaskan nama kategori biaya yang benar-benar ada di expense_categories
+ * sebelum menerjemahkan kode kategori legacy, agar kategori buatan user seperti
+ * "OTHER" atau "SALARY" tidak dibajak ke alias lama.
+ */
+function resolveCategoryNameWithLegacyFallback(db: DatabaseSync, rawName: string): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) return '';
+  const exactMatch = db
+    .prepare(`SELECT name FROM expense_categories WHERE lower(name) = lower(?)`)
+    .get(trimmed) as { name: string } | undefined;
+  if (exactMatch) {
+    return exactMatch.name;
+  }
+  return LEGACY_EXPENSE_CATEGORY_ALIASES[trimmed.toUpperCase()] ?? trimmed;
+}
+
+function slugifyExpenseCategory(name: string): string {
+  const base = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return base || 'kategori-biaya';
+}
+
+function generateUniqueExpenseCategorySlug(
+  db: DatabaseSync,
+  name: string,
+  excludeId?: number
+): string {
+  const base = slugifyExpenseCategory(name);
+  let candidate = base;
+  let counter = 2;
+
+  while (true) {
+    const existing = excludeId
+      ? db
+          .prepare(`SELECT id FROM expense_categories WHERE slug = ? AND id != ?`)
+          .get(candidate, excludeId)
+      : db.prepare(`SELECT id FROM expense_categories WHERE slug = ?`).get(candidate);
+    if (!existing) return candidate;
+    candidate = `${base}-${counter}`;
+    counter += 1;
+  }
+}
+
+function getExpenseCategoryById(
+  db: DatabaseSync,
+  id: number
+): ExpenseCategoryRecord | undefined {
+  return db
+    .prepare(
+      `SELECT
+        ec.id, ec.name, ec.slug, ec.sort_order, ec.created_at,
+        COUNT(e.id) AS expense_count
+       FROM expense_categories ec
+       LEFT JOIN expenses e
+         ON (e.expense_category_id = ec.id OR (e.expense_category_id IS NULL AND lower(e.category) = lower(ec.name)))
+        AND e.category != 'STOCK_PURCHASE'
+       WHERE ec.id = ?
+       GROUP BY ec.id`
+    )
+    .get(id) as unknown as ExpenseCategoryRecord | undefined;
+}
+
+export function listExpenseCategories(
+  db: DatabaseSync,
+  actor: UserPublic | null
+): ExpenseCategoryRecord[] {
+  requireOwner(actor);
+
+  return db
+    .prepare(
+      `SELECT
+        ec.id, ec.name, ec.slug, ec.sort_order, ec.created_at,
+        COUNT(e.id) AS expense_count
+       FROM expense_categories ec
+       LEFT JOIN expenses e
+         ON (e.expense_category_id = ec.id OR (e.expense_category_id IS NULL AND lower(e.category) = lower(ec.name)))
+        AND e.category != 'STOCK_PURCHASE'
+       GROUP BY ec.id
+       ORDER BY ec.sort_order ASC, lower(ec.name) ASC, ec.id ASC`
+    )
+    .all() as unknown as ExpenseCategoryRecord[];
+}
+
+export function createExpenseCategory(
+  db: DatabaseSync,
+  actor: UserPublic | null,
+  input: ExpenseCategoryCreateInput
+): ExpenseCategoryRecord {
+  const owner = requireOwner(actor);
+  const name = input.name.trim();
+
+  if (name.toUpperCase() === 'STOCK_PURCHASE') {
+    throw new Error(
+      'Belanja stok merupakan aset barang dan dicatat di menu Produk & Stok, bukan sebagai kategori biaya.'
+    );
+  }
+  if (name.length < 2) {
+    throw new Error('Nama kategori biaya minimal 2 karakter.');
+  }
+  if (name.length > 60) {
+    throw new Error('Nama kategori biaya maksimal 60 karakter.');
+  }
+
+  const dup = db
+    .prepare(`SELECT id FROM expense_categories WHERE lower(name) = lower(?)`)
+    .get(name);
+  if (dup) {
+    throw new Error(`Kategori biaya "${name}" sudah ada.`);
+  }
+
+  const maxOrderRow = db
+    .prepare(`SELECT COALESCE(MAX(sort_order), 0) AS maxOrder FROM expense_categories`)
+    .get() as { maxOrder: number };
+  const sortOrder =
+    input.sortOrder !== undefined && Number.isFinite(input.sortOrder)
+      ? Math.max(0, toIntRupiah(input.sortOrder))
+      : Number(maxOrderRow.maxOrder ?? 0) + 1;
+
+  const slug = generateUniqueExpenseCategorySlug(db, name);
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const res = db
+      .prepare(`INSERT INTO expense_categories (name, slug, sort_order) VALUES (?, ?, ?)`)
+      .run(name, slug, sortOrder);
+    const newId = Number(res.lastInsertRowid);
+
+    // Tautkan bila ada catatan lama yang kebetulan memakai nama yang sama
+    db.prepare(
+      `UPDATE expenses
+       SET expense_category_id = ?, category = ?
+       WHERE expense_category_id IS NULL
+         AND category != 'STOCK_PURCHASE'
+         AND lower(category) = lower(?)`
+    ).run(newId, name, name);
+
+    logActivity(db, {
+      userId: owner.id,
+      userName: owner.full_name,
+      userRole: 'OWNER',
+      actionType: 'EXPENSE_CATEGORY_CREATE',
+      entityType: 'expense_category',
+      entityId: newId,
+      summary: `Menambahkan kategori biaya "${name}"`,
+      metadata: { name, slug, sortOrder }
+    });
+
+    db.exec('COMMIT');
+    return getExpenseCategoryById(db, newId)!;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function updateExpenseCategory(
+  db: DatabaseSync,
+  actor: UserPublic | null,
+  input: ExpenseCategoryUpdateInput
+): ExpenseCategoryRecord {
+  const owner = requireOwner(actor);
+
+  const existing = getExpenseCategoryById(db, input.id);
+  if (!existing) {
+    throw new Error('Kategori biaya tidak ditemukan.');
+  }
+
+  const name = input.name.trim();
+  if (name.toUpperCase() === 'STOCK_PURCHASE') {
+    throw new Error('Nama kategori biaya tidak valid.');
+  }
+  if (name.length < 2) {
+    throw new Error('Nama kategori biaya minimal 2 karakter.');
+  }
+  if (name.length > 60) {
+    throw new Error('Nama kategori biaya maksimal 60 karakter.');
+  }
+
+  const dup = db
+    .prepare(`SELECT id FROM expense_categories WHERE lower(name) = lower(?) AND id != ?`)
+    .get(name, input.id);
+  if (dup) {
+    throw new Error(`Nama kategori biaya "${name}" sudah digunakan.`);
+  }
+
+  const sortOrder =
+    input.sortOrder !== undefined && Number.isFinite(input.sortOrder)
+      ? Math.max(0, toIntRupiah(input.sortOrder))
+      : existing.sort_order;
+  const slug =
+    name.toLowerCase() === existing.name.toLowerCase()
+      ? existing.slug
+      : generateUniqueExpenseCategorySlug(db, name, input.id);
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare(
+      `UPDATE expense_categories SET name = ?, slug = ?, sort_order = ? WHERE id = ?`
+    ).run(name, slug, sortOrder, input.id);
+
+    // Sinkronkan nama kategori ke seluruh catatan pengeluaran terkait agar laporan konsisten
+    db.prepare(
+      `UPDATE expenses
+       SET category = ?, expense_category_id = ?
+       WHERE category != 'STOCK_PURCHASE'
+         AND (expense_category_id = ? OR (expense_category_id IS NULL AND lower(category) = lower(?)))`
+    ).run(name, input.id, input.id, existing.name);
+
+    logActivity(db, {
+      userId: owner.id,
+      userName: owner.full_name,
+      userRole: 'OWNER',
+      actionType: 'EXPENSE_CATEGORY_UPDATE',
+      entityType: 'expense_category',
+      entityId: input.id,
+      summary: `Memperbarui kategori biaya "${existing.name}"${
+        existing.name !== name ? ` → "${name}"` : ''
+      }`,
+      metadata: {
+        before: { name: existing.name, sort_order: existing.sort_order },
+        after: { name, sort_order: sortOrder }
+      }
+    });
+
+    db.exec('COMMIT');
+    return getExpenseCategoryById(db, input.id)!;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function deleteExpenseCategory(
+  db: DatabaseSync,
+  actor: UserPublic | null,
+  categoryId: number
+): void {
+  const owner = requireOwner(actor);
+
+  const existing = getExpenseCategoryById(db, categoryId);
+  if (!existing) {
+    throw new Error('Kategori biaya tidak ditemukan.');
+  }
+
+  const usedCount = Number(existing.expense_count ?? 0);
+  if (usedCount > 0) {
+    throw new Error(
+      `Kategori biaya "${existing.name}" masih digunakan oleh ${usedCount} catatan pengeluaran dan tidak dapat dihapus.`
+    );
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare(`DELETE FROM expense_categories WHERE id = ?`).run(categoryId);
+
+    logActivity(db, {
+      userId: owner.id,
+      userName: owner.full_name,
+      userRole: 'OWNER',
+      actionType: 'EXPENSE_CATEGORY_DELETE',
+      entityType: 'expense_category',
+      entityId: categoryId,
+      summary: `Menghapus kategori biaya "${existing.name}"`,
+      metadata: { name: existing.name, slug: existing.slug }
+    });
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+function resolveOrCreateExpenseCategoryInternal(
+  db: DatabaseSync,
+  expenseCategoryId?: number | null,
+  rawCategory?: string
+): { id: number; name: string } {
+  const rawTrimmed = (rawCategory ?? '').trim();
+  if (rawTrimmed.toUpperCase() === 'STOCK_PURCHASE') {
+    throw new Error(
+      'Belanja stok merupakan aset barang dan dicatat melalui menu Produk & Stok → Tambah Stok Masuk, bukan di Pengeluaran Toko.'
+    );
+  }
+
+  if (expenseCategoryId !== undefined && expenseCategoryId !== null && expenseCategoryId > 0) {
+    const byId = db
+      .prepare(`SELECT id, name FROM expense_categories WHERE id = ?`)
+      .get(expenseCategoryId) as { id: number; name: string } | undefined;
+    if (!byId) {
+      throw new Error('Kategori biaya yang dipilih tidak ditemukan.');
+    }
+    return byId;
+  }
+
+  const normalizedName = resolveCategoryNameWithLegacyFallback(db, rawTrimmed);
+  if (normalizedName.length < 2) {
+    throw new Error('Kategori biaya wajib dipilih atau diisi minimal 2 karakter.');
+  }
+  if (normalizedName.length > 60) {
+    throw new Error('Nama kategori biaya maksimal 60 karakter.');
+  }
+
+  const byName = db
+    .prepare(`SELECT id, name FROM expense_categories WHERE lower(name) = lower(?)`)
+    .get(normalizedName) as { id: number; name: string } | undefined;
+  if (byName) {
+    return byName;
+  }
+
+  const maxOrderRow = db
+    .prepare(`SELECT COALESCE(MAX(sort_order), 0) AS maxOrder FROM expense_categories`)
+    .get() as { maxOrder: number };
+  const slug = generateUniqueExpenseCategorySlug(db, normalizedName);
+  const res = db
+    .prepare(`INSERT INTO expense_categories (name, slug, sort_order) VALUES (?, ?, ?)`)
+    .run(normalizedName, slug, Number(maxOrderRow.maxOrder ?? 0) + 1);
+
+  return {
+    id: Number(res.lastInsertRowid),
+    name: normalizedName
+  };
+}
 
 /**
  * Menghasilkan Laporan Keuangan Toko yang sederhana & siap pakai untuk keputusan cepat Pemilik:
  * - Hanya menghitung transaksi selesai (transaksi batal tidak dihitung)
- * - Memisahkan tagihan titipan pelanggan PPOB dari penjualan toko
  * - Keuntungan Bersih = Total Penjualan - Modal Barang Terjual - Pengeluaran Toko
  * - Belanja stok murni diperlakukan sebagai Aset Barang (inventoryAsset), bukan pengeluaran
+ * - Kompatibel penuh dengan catatan transaksi historis lama yang memiliki admin_fee > 0
  */
 export function getFinanceReport(
   db: DatabaseSync,
@@ -75,14 +404,14 @@ export function getFinanceReport(
     inTransfer: number;
   };
 
-  // 2. Ringkasan penjualan barang/jasa, biaya jasa PPOB, dan modal barang terjual
+  // 2. Ringkasan penjualan produk/jasa/digital, kompatibilitas historis titipan (is_passthrough / admin_fee), dan modal terjual
   const itemAgg = db
     .prepare(
       `SELECT
-        COALESCE(SUM(CASE WHEN ti.item_type != 'PPOB' THEN ti.line_total ELSE 0 END), 0) AS regularSalesRevenue,
-        COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN ti.admin_fee * ti.qty ELSE 0 END), 0) AS ppobAdminRevenue,
-        COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN ti.unit_price * ti.qty ELSE 0 END), 0) AS ppobPrincipalVolume,
-        COALESCE(SUM(CASE WHEN ti.item_type != 'PPOB' THEN ti.line_cost ELSE 0 END), 0) AS totalCogs
+        COALESCE(SUM(CASE WHEN ti.is_passthrough = 0 AND ti.admin_fee <= 0 THEN ti.line_total ELSE 0 END), 0) AS regularSalesRevenue,
+        COALESCE(SUM(CASE WHEN ti.is_passthrough = 1 OR ti.admin_fee > 0 THEN ti.admin_fee * ti.qty ELSE 0 END), 0) AS ppobAdminRevenue,
+        COALESCE(SUM(CASE WHEN ti.is_passthrough = 1 OR ti.admin_fee > 0 THEN ti.unit_price * ti.qty ELSE 0 END), 0) AS ppobPrincipalVolume,
+        COALESCE(SUM(CASE WHEN ti.is_passthrough = 0 AND ti.admin_fee <= 0 THEN ti.line_cost ELSE 0 END), 0) AS totalCogs
       FROM transaction_items ti
       JOIN transactions t ON t.id = ti.transaction_id
       ${txWhere}`
@@ -134,10 +463,10 @@ export function getFinanceReport(
       `SELECT
         ti.category_name AS categoryName,
         COALESCE(SUM(ti.qty), 0) AS itemCount,
-        COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN ti.admin_fee * ti.qty ELSE ti.line_total END), 0) AS revenue,
-        COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN 0 ELSE ti.line_cost END), 0) AS cost,
+        COALESCE(SUM(CASE WHEN ti.is_passthrough = 1 OR ti.admin_fee > 0 THEN ti.admin_fee * ti.qty ELSE ti.line_total END), 0) AS revenue,
+        COALESCE(SUM(CASE WHEN ti.is_passthrough = 1 OR ti.admin_fee > 0 THEN 0 ELSE ti.line_cost END), 0) AS cost,
         COALESCE(SUM(ti.line_profit), 0) AS profit,
-        COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN ti.unit_price * ti.qty ELSE 0 END), 0) AS ppobPrincipal
+        COALESCE(SUM(CASE WHEN ti.is_passthrough = 1 OR ti.admin_fee > 0 THEN ti.unit_price * ti.qty ELSE 0 END), 0) AS ppobPrincipal
       FROM transaction_items ti
       JOIN transactions t ON t.id = ti.transaction_id
       ${txWhere}
@@ -163,7 +492,7 @@ export function getFinanceReport(
     )
     .all(...txParams) as unknown as CashierDepositRow[];
 
-  // 7. 10 Produk / Jasa Terlaris
+  // 7. 10 Produk / Layanan Terlaris
   const topProducts = db
     .prepare(
       `SELECT
@@ -171,7 +500,7 @@ export function getFinanceReport(
         ti.category_name AS categoryName,
         ti.item_type AS itemType,
         COALESCE(SUM(ti.qty), 0) AS totalQty,
-        COALESCE(SUM(CASE WHEN ti.item_type = 'PPOB' THEN ti.admin_fee * ti.qty ELSE ti.line_total END), 0) AS totalRevenue,
+        COALESCE(SUM(CASE WHEN ti.is_passthrough = 1 OR ti.admin_fee > 0 THEN ti.admin_fee * ti.qty ELSE ti.line_total END), 0) AS totalRevenue,
         COALESCE(SUM(ti.line_profit), 0) AS totalProfit
       FROM transaction_items ti
       JOIN transactions t ON t.id = ti.transaction_id
@@ -181,6 +510,22 @@ export function getFinanceReport(
       LIMIT 10`
     )
     .all(...txParams) as unknown as TopProductRow[];
+
+  // 8. Rekap pengeluaran rutin per kategori biaya
+  const expensesByCategory = db
+    .prepare(
+      `SELECT
+        category AS categoryName,
+        COUNT(*) AS expenseCount,
+        COALESCE(SUM(amount), 0) AS totalAmount
+       FROM expenses
+       WHERE category != 'STOCK_PURCHASE'
+         AND date(expense_date) >= date(?)
+         AND date(expense_date) <= date(?)
+       GROUP BY category
+       ORDER BY totalAmount DESC, lower(category) ASC`
+    )
+    .all(filter.startDate, filter.endDate) as unknown as ExpenseCategorySummaryRow[];
 
   return {
     startDate: filter.startDate,
@@ -208,7 +553,8 @@ export function getFinanceReport(
     },
     byCategory,
     byCashier,
-    topProducts
+    topProducts,
+    expensesByCategory
   };
 }
 
@@ -261,7 +607,7 @@ export function getFinanceExportBundle(
 
   const expenses = db
     .prepare(
-      `SELECT id, expense_date, category, payment_method, amount, description, user_id, user_name, created_at
+      `SELECT id, expense_date, expense_category_id, category, payment_method, amount, description, user_id, user_name, created_at
        FROM expenses
        WHERE category != 'STOCK_PURCHASE'
          AND date(expense_date) >= date(?)
@@ -297,9 +643,12 @@ export function listExpenses(
     conditions.push('date(expense_date) <= date(?)');
     params.push(filter.endDate);
   }
-  if (filter?.category && filter.category !== 'ALL') {
-    conditions.push('category = ?');
-    params.push(filter.category);
+  if (filter?.expenseCategoryId) {
+    conditions.push('expense_category_id = ?');
+    params.push(filter.expenseCategoryId);
+  } else if (filter?.category && filter.category !== 'ALL') {
+    conditions.push('lower(category) = lower(?)');
+    params.push(resolveCategoryNameWithLegacyFallback(db, filter.category));
   }
 
   const whereClause = `WHERE ${conditions.join(' AND ')}`;
@@ -308,7 +657,7 @@ export function listExpenses(
 
   return db
     .prepare(
-      `SELECT id, expense_date, category, payment_method, amount, description, user_id, user_name, created_at
+      `SELECT id, expense_date, expense_category_id, category, payment_method, amount, description, user_id, user_name, created_at
        FROM expenses
        ${whereClause}
        ORDER BY expense_date DESC, id DESC
@@ -328,18 +677,16 @@ export function createExpense(
   const amount = toIntRupiah(input.amount);
   const description = input.description.trim();
   const paymentMethod = input.paymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH';
-  const rawCategory = String(input.category);
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
     throw new Error('Format tanggal pengeluaran tidak valid (YYYY-MM-DD).');
   }
-  if (rawCategory === 'STOCK_PURCHASE') {
+  if (
+    (input.category ?? '').trim().toUpperCase() === 'STOCK_PURCHASE'
+  ) {
     throw new Error(
       'Belanja stok merupakan aset barang dan dicatat melalui menu Produk & Stok → Tambah Stok Masuk, bukan di Pengeluaran Toko.'
     );
-  }
-  if (!VALID_EXPENSE_CATEGORIES.has(rawCategory)) {
-    throw new Error('Kategori pengeluaran tidak valid.');
   }
   if (amount <= 0) {
     throw new Error('Nominal pengeluaran harus lebih dari Rp0.');
@@ -350,22 +697,36 @@ export function createExpense(
 
   db.exec('BEGIN IMMEDIATE');
   try {
+    const resolvedCat = resolveOrCreateExpenseCategoryInternal(
+      db,
+      input.expenseCategoryId,
+      input.category
+    );
+
     const res = db
       .prepare(
-        `INSERT INTO expenses (expense_date, category, payment_method, amount, description, user_id, user_name)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO expenses (expense_date, expense_category_id, category, payment_method, amount, description, user_id, user_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(expenseDate, rawCategory, paymentMethod, amount, description, owner.id, owner.full_name);
+      .run(
+        expenseDate,
+        resolvedCat.id,
+        resolvedCat.name,
+        paymentMethod,
+        amount,
+        description,
+        owner.id,
+        owner.full_name
+      );
 
     const newId = Number(res.lastInsertRowid);
     const created = db
       .prepare(
-        `SELECT id, expense_date, category, payment_method, amount, description, user_id, user_name, created_at
+        `SELECT id, expense_date, expense_category_id, category, payment_method, amount, description, user_id, user_name, created_at
          FROM expenses WHERE id = ?`
       )
       .get(newId) as unknown as ExpenseItem;
 
-    const catLabel = EXPENSE_CATEGORY_LABELS[rawCategory as ExpenseCategory] ?? rawCategory;
     logActivity(db, {
       userId: owner.id,
       userName: owner.full_name,
@@ -373,8 +734,14 @@ export function createExpense(
       actionType: 'EXPENSE_CREATE',
       entityType: 'expense',
       entityId: newId,
-      summary: `Mencatat pengeluaran (${catLabel}): "${description}" sebesar Rp${amount.toLocaleString('id-ID')} (${paymentMethod === 'CASH' ? 'Tunai' : 'Transfer Bank'})`,
-      metadata: { expenseDate, category: rawCategory, paymentMethod, amount }
+      summary: `Mencatat pengeluaran (${resolvedCat.name}): "${description}" sebesar Rp${amount.toLocaleString('id-ID')} (${paymentMethod === 'CASH' ? 'Tunai' : 'Transfer Bank'})`,
+      metadata: {
+        expenseDate,
+        expenseCategoryId: resolvedCat.id,
+        category: resolvedCat.name,
+        paymentMethod,
+        amount
+      }
     });
 
     db.exec('COMMIT');
@@ -394,13 +761,14 @@ export function updateExpense(
 
   const existing = db
     .prepare(
-      `SELECT id, expense_date, category, payment_method, amount, description
+      `SELECT id, expense_date, expense_category_id, category, payment_method, amount, description
        FROM expenses WHERE id = ? AND category != 'STOCK_PURCHASE'`
     )
     .get(input.id) as
     | {
         id: number;
         expense_date: string;
+        expense_category_id: number | null;
         category: string;
         payment_method: string;
         amount: number;
@@ -416,16 +784,12 @@ export function updateExpense(
   const amount = toIntRupiah(input.amount);
   const description = input.description.trim();
   const paymentMethod = input.paymentMethod === 'TRANSFER' ? 'TRANSFER' : 'CASH';
-  const rawCategory = String(input.category);
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
     throw new Error('Format tanggal pengeluaran tidak valid (YYYY-MM-DD).');
   }
-  if (rawCategory === 'STOCK_PURCHASE') {
+  if ((input.category ?? '').trim().toUpperCase() === 'STOCK_PURCHASE') {
     throw new Error('Belanja stok merupakan aset barang dan tidak dapat dicatat sebagai pengeluaran.');
-  }
-  if (!VALID_EXPENSE_CATEGORIES.has(rawCategory)) {
-    throw new Error('Kategori pengeluaran tidak valid.');
   }
   if (amount <= 0) {
     throw new Error('Nominal pengeluaran harus lebih dari Rp0.');
@@ -436,15 +800,29 @@ export function updateExpense(
 
   db.exec('BEGIN IMMEDIATE');
   try {
+    const resolvedCat = resolveOrCreateExpenseCategoryInternal(
+      db,
+      input.expenseCategoryId,
+      input.category
+    );
+
     db.prepare(
       `UPDATE expenses
-       SET expense_date = ?, category = ?, payment_method = ?, amount = ?, description = ?
+       SET expense_date = ?, expense_category_id = ?, category = ?, payment_method = ?, amount = ?, description = ?
        WHERE id = ?`
-    ).run(expenseDate, rawCategory, paymentMethod, amount, description, input.id);
+    ).run(
+      expenseDate,
+      resolvedCat.id,
+      resolvedCat.name,
+      paymentMethod,
+      amount,
+      description,
+      input.id
+    );
 
     const updated = db
       .prepare(
-        `SELECT id, expense_date, category, payment_method, amount, description, user_id, user_name, created_at
+        `SELECT id, expense_date, expense_category_id, category, payment_method, amount, description, user_id, user_name, created_at
          FROM expenses WHERE id = ?`
       )
       .get(input.id) as unknown as ExpenseItem;
@@ -467,7 +845,8 @@ export function updateExpense(
         },
         after: {
           expenseDate,
-          category: rawCategory,
+          expenseCategoryId: resolvedCat.id,
+          category: resolvedCat.name,
           paymentMethod,
           amount,
           description

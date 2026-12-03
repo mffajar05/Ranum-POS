@@ -18,9 +18,9 @@ import { calculateCartTotals } from '../src/lib/calculations';
 
 describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Backup Aman & Audit Labels)', () => {
   it('mencegah diskon manual maupun voucher memotong pokok tagihan PPOB', async () => {
-    // 1. Kalkulasi murni: pokok PPOB Rp500.000 + admin Rp2.500 -> maksimal diskon hanya Rp2.500
+    // 1. Kalkulasi murni: pokok historis Rp500.000 + admin Rp2.500 -> maksimal diskon hanya Rp2.500
     const totals = calculateCartTotals(
-      [{ itemType: 'PPOB', qty: 1, unitCost: 0, unitPrice: 500000, adminFee: 2500 }],
+      [{ itemType: 'DIGITAL', qty: 1, unitCost: 0, unitPrice: 500000, adminFee: 2500 }],
       50000
     );
     expect(totals.subtotal).toBe(502500);
@@ -53,8 +53,8 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
           {
             productId: null,
             itemName: 'Token PLN 500K',
-            categoryName: 'PPOB',
-            itemType: 'PPOB',
+            categoryName: 'Produk Digital',
+            itemType: 'DIGITAL',
             qty: 1,
             unitPrice: 500000,
             adminFee: 2500
@@ -84,7 +84,7 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
     const prod = createProduct(db, owner, {
       name: 'Buku Gambar A4',
       categoryId: cat.id,
-      itemType: 'PRODUCT',
+      itemType: 'PHYSICAL',
       unit: 'pcs',
       costPrice: 2000,
       marginType: 'PERCENT',
@@ -196,7 +196,7 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
     const prod = createProduct(db, owner, {
       name: 'Pulpen Hitam',
       categoryId: cat.id,
-      itemType: 'PRODUCT',
+      itemType: 'PHYSICAL',
       unit: 'pcs',
       costPrice: 2000,
       marginType: 'FIXED',
@@ -236,7 +236,7 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
     const prod = createProduct(db, owner, {
       name: 'Map Plastik',
       categoryId: cat.id,
-      itemType: 'PRODUCT',
+      itemType: 'PHYSICAL',
       unit: 'pcs',
       costPrice: 1000,
       marginType: 'FIXED',
@@ -253,7 +253,7 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
           productId: prod.id,
           itemName: prod.name,
           categoryName: 'ATK',
-          itemType: 'PRODUCT',
+          itemType: 'PHYSICAL',
           qty: 3,
           unitPrice: 1500
         }
@@ -268,7 +268,7 @@ describe('Regresi Audit Menyeluruh (PPOB Diskon, Restok Margin, Void Ledger, Bac
       id: prod.id,
       name: prod.name,
       categoryId: cat.id,
-      itemType: 'PRODUCT',
+      itemType: 'PHYSICAL',
       unit: 'pcs',
       costPrice: 1000,
       marginType: 'FIXED',

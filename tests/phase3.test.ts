@@ -43,7 +43,7 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
       role: 'CASHIER'
     });
 
-    const pen = db.prepare(`SELECT id, name, sell_price FROM products WHERE sku = 'ATK-PEN-AE7'`).get() as {
+    const prod = db.prepare(`SELECT id, name, sell_price FROM products WHERE sku = 'PRD-FSK-001'`).get() as {
       id: number;
       name: string;
       sell_price: number;
@@ -53,34 +53,34 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
     const ownerTx = checkoutTransaction(db, owner, {
       items: [
         {
-          productId: pen.id,
-          itemName: pen.name,
-          categoryName: 'ATK',
-          itemType: 'PRODUCT',
+          productId: prod.id,
+          itemName: prod.name,
+          categoryName: 'Produk Fisik',
+          itemType: 'PHYSICAL',
           qty: 2,
-          unitPrice: pen.sell_price
+          unitPrice: prod.sell_price
         }
       ],
       paymentMethod: 'CASH',
       discountAmount: 0,
-      paidAmount: 10000
+      paidAmount: 40000
     });
 
     // Transaksi oleh CASHIER hari ini
     const cashierTx = checkoutTransaction(db, cashier, {
       items: [
         {
-          productId: pen.id,
-          itemName: pen.name,
-          categoryName: 'ATK',
-          itemType: 'PRODUCT',
+          productId: prod.id,
+          itemName: prod.name,
+          categoryName: 'Produk Fisik',
+          itemType: 'PHYSICAL',
           qty: 1,
-          unitPrice: pen.sell_price
+          unitPrice: prod.sell_price
         }
       ],
       paymentMethod: 'TRANSFER',
       discountAmount: 0,
-      paidAmount: 3000
+      paidAmount: 15000
     });
 
     // OWNER melihat semua (2 transaksi) termasuk total_profit
@@ -130,7 +130,7 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
       role: 'CASHIER'
     });
 
-    const penBefore = db.prepare(`SELECT id, name, sell_price, stock FROM products WHERE sku = 'ATK-PEN-AE7'`).get() as {
+    const prodBefore = db.prepare(`SELECT id, name, sell_price, stock FROM products WHERE sku = 'PRD-FSK-001'`).get() as {
       id: number;
       name: string;
       sell_price: number;
@@ -140,23 +140,23 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
     const tx = checkoutTransaction(db, cashier, {
       items: [
         {
-          productId: penBefore.id,
-          itemName: penBefore.name,
-          categoryName: 'ATK',
-          itemType: 'PRODUCT',
+          productId: prodBefore.id,
+          itemName: prodBefore.name,
+          categoryName: 'Produk Fisik',
+          itemType: 'PHYSICAL',
           qty: 5,
-          unitPrice: penBefore.sell_price
+          unitPrice: prodBefore.sell_price
         }
       ],
       paymentMethod: 'CASH',
       discountAmount: 0,
-      paidAmount: 20000
+      paidAmount: 80000
     });
 
     const stockAfterSale = (
-      db.prepare(`SELECT stock FROM products WHERE id = ?`).get(penBefore.id) as { stock: number }
+      db.prepare(`SELECT stock FROM products WHERE id = ?`).get(prodBefore.id) as { stock: number }
     ).stock;
-    expect(stockAfterSale).toBe(penBefore.stock - 5);
+    expect(stockAfterSale).toBe(prodBefore.stock - 5);
 
     // CASHIER dilarang Void
     expect(() => voidTransaction(db, cashier, tx.transactionId, 'Salah input')).toThrow(
@@ -169,9 +169,9 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
     expect(voided.void_reason).toBe('Pelanggan batal membeli');
 
     const stockAfterVoid = (
-      db.prepare(`SELECT stock FROM products WHERE id = ?`).get(penBefore.id) as { stock: number }
+      db.prepare(`SELECT stock FROM products WHERE id = ?`).get(prodBefore.id) as { stock: number }
     ).stock;
-    expect(stockAfterVoid).toBe(penBefore.stock);
+    expect(stockAfterVoid).toBe(prodBefore.stock);
 
     const voidStockLog = db
       .prepare(`SELECT reason, direction, change_qty FROM stock_logs WHERE reference_id = ? AND reason = 'VOID_RETURN'`)
@@ -206,7 +206,7 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
     });
 
     const today = (db.prepare(`SELECT date('now', 'localtime') AS d`).get() as { d: string }).d;
-    const pen = db.prepare(`SELECT id, name, sell_price FROM products WHERE sku = 'ATK-PEN-AE7'`).get() as {
+    const prod = db.prepare(`SELECT id, name, sell_price FROM products WHERE sku = 'PRD-FSK-001'`).get() as {
       id: number;
       name: string;
       sell_price: number;
@@ -219,23 +219,23 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
     expect(() =>
       createExpense(db, cashier, {
         expenseDate: today,
-        category: 'UTILITIES',
+        category: 'Listrik & Internet',
         paymentMethod: 'CASH',
         amount: 50000,
         description: 'Listrik'
       })
     ).toThrow(ForbiddenError);
 
-    // Transaksi 1 (CASH): 10 Pulpen (Jual 3000, Modal 2000 -> Omzet 30.000, HPP 20.000, Laba 10.000)
+    // Transaksi 1 (CASH): 2 Produk Fisik (Jual 15000, Modal 10000 -> Omzet 30.000, HPP 20.000, Laba 10.000)
     checkoutTransaction(db, cashier, {
       items: [
         {
-          productId: pen.id,
-          itemName: pen.name,
-          categoryName: 'ATK',
-          itemType: 'PRODUCT',
-          qty: 10,
-          unitPrice: pen.sell_price
+          productId: prod.id,
+          itemName: prod.name,
+          categoryName: 'Produk Fisik',
+          itemType: 'PHYSICAL',
+          qty: 2,
+          unitPrice: prod.sell_price
         }
       ],
       paymentMethod: 'CASH',
@@ -243,14 +243,14 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
       paidAmount: 30000
     });
 
-    // Transaksi 2 (TRANSFER): PPOB Tagihan 200.000 + Admin 3.000 (Omzet riil = 3.000, Pokok = 200.000)
+    // Transaksi 2 (TRANSFER): Kompatibilitas historis adminFee (Pokok 200.000 + Admin 3.000 -> Omzet riil = 3.000)
     checkoutTransaction(db, owner, {
       items: [
         {
           productId: null,
           itemName: 'Bayar Listrik PLN',
-          categoryName: 'Pembayaran Online',
-          itemType: 'PPOB',
+          categoryName: 'Produk Digital',
+          itemType: 'DIGITAL',
           qty: 1,
           unitPrice: 200000,
           adminFee: 3000
@@ -423,9 +423,9 @@ describe('Fase 3 — Struk 58mm/80mm, Riwayat & Void, Laporan Keuangan, Pengelua
           items: [
             {
               productId: null,
-              itemName: 'Fotokopi',
-              categoryName: 'Fotokopi',
-              itemType: 'CUSTOM',
+              itemName: 'Jasa Servis',
+              categoryName: 'Jasa',
+              itemType: 'OTHER',
               qty: 1,
               unitPrice: 5000
             }

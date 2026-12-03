@@ -1,6 +1,12 @@
 import { create } from 'zustand';
-import type { AppliedVoucher, ItemType, OwnerProduct, PublicProduct } from '@/types/pos';
-import { toIntRupiah } from '@/lib/calculations';
+import type {
+  AppliedVoucher,
+  ItemType,
+  OwnerProduct,
+  PublicProduct,
+  UserRole
+} from '../types/pos';
+import { toIntRupiah } from '../lib/calculations';
 
 export type DiscountMode = 'MANUAL' | 'VOUCHER';
 
@@ -12,14 +18,19 @@ export interface CartItem {
   itemType: ItemType;
   unit: string;
   qty: number;
-  /** Harga satuan untuk PRODUCT/SERVICE/CUSTOM; Nominal tagihan untuk PPOB */
   unitPrice: number;
-  /** Biaya admin khusus PPOB */
+  /** Harga jual katalog terakhir untuk mendeteksi apakah harga item pernah diubah manual */
+  catalogSellPrice?: number;
   adminFee: number;
   itemNote: string;
-  /** Stok saat ini untuk peringatan visual ATK */
+  /** Stok saat ini untuk peringatan visual produk lacak stok */
   availableStock?: number;
   trackStock?: boolean;
+}
+
+export interface CartSyncResult {
+  removedNames: string[];
+  updatedPriceNames: string[];
 }
 
 interface CartState {
@@ -29,20 +40,16 @@ interface CartState {
   appliedVoucher: AppliedVoucher | null;
   lastHighlightedKey: string | null;
   addCatalogProduct: (product: PublicProduct | OwnerProduct) => string;
-  addPpobItem: (params: {
-    productId: number | null;
-    itemName: string;
-    categoryName: string;
-    baseAmount: number;
-    adminFee: number;
-    itemNote: string;
-  }) => string;
   addCustomItem: (params: {
     itemName: string;
     qty: number;
     unitPrice: number;
     itemNote: string;
   }) => string;
+  syncWithCatalog: (
+    products: Array<PublicProduct | OwnerProduct>,
+    options: { userRole: UserRole; allowCashierPriceEdit: boolean }
+  ) => CartSyncResult;
   updateQty: (key: string, qty: number) => void;
   incrementQty: (key: string, delta: number) => void;
   updateUnitPrice: (key: string, unitPrice: number) => void;
@@ -58,12 +65,12 @@ interface CartState {
 
 function computeCartSubtotal(items: CartItem[]): number {
   return items.reduce((sum, item) => {
-    const unit = item.itemType === 'PPOB' ? item.adminFee : item.unitPrice;
+    const unit = item.adminFee > 0 ? item.adminFee : item.unitPrice;
     return sum + unit * item.qty;
   }, 0);
 }
 
-export const useCartStore = create<CartState>((set) => ({
+export const useCartStore = create<CartState>((set, get) => ({
   items: [],
   discountMode: 'MANUAL',
   discountAmount: 0,
@@ -75,28 +82,41 @@ export const useCartStore = create<CartState>((set) => ({
     set((state) => {
       const existing = state.items.find((item) => item.key === key);
       if (existing) {
+        const wasUnedited =
+          existing.catalogSellPrice === undefined ||
+          existing.unitPrice === existing.catalogSellPrice;
+        const nextItems = state.items.map((item) =>
+          item.key === key
+            ? {
+                ...item,
+                itemName: product.name,
+                categoryName: product.category_name || 'Lainnya',
+                itemType: product.item_type,
+                unit: product.unit,
+                qty: item.qty + 1,
+                unitPrice: wasUnedited ? product.sell_price : item.unitPrice,
+                catalogSellPrice: product.sell_price,
+                availableStock: product.stock,
+                trackStock: product.track_stock === 1
+              }
+            : item
+        );
+        const nextSubtotal = computeCartSubtotal(nextItems);
         return {
-          items: state.items.map((item) =>
-            item.key === key
-              ? {
-                  ...item,
-                  qty: item.qty + 1,
-                  availableStock: product.stock,
-                  trackStock: product.track_stock === 1
-                }
-              : item
-          )
+          items: nextItems,
+          discountAmount: Math.min(state.discountAmount, nextSubtotal)
         };
       }
       const nextItem: CartItem = {
         key,
         productId: product.id,
         itemName: product.name,
-        categoryName: product.category_name || 'ATK',
+        categoryName: product.category_name || 'Lainnya',
         itemType: product.item_type,
         unit: product.unit,
         qty: 1,
         unitPrice: product.sell_price,
+        catalogSellPrice: product.sell_price,
         adminFee: 0,
         itemNote: '',
         availableStock: product.stock,
@@ -104,28 +124,6 @@ export const useCartStore = create<CartState>((set) => ({
       };
       return { items: [...state.items, nextItem] };
     });
-    return key;
-  },
-
-  addPpobItem: ({ productId, itemName, categoryName, baseAmount, adminFee, itemNote }) => {
-    const key = `ppob-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    set((state) => ({
-      items: [
-        ...state.items,
-        {
-          key,
-          productId,
-          itemName,
-          categoryName,
-          itemType: 'PPOB',
-          unit: 'transaksi',
-          qty: 1,
-          unitPrice: Math.max(0, toIntRupiah(baseAmount)),
-          adminFee: Math.max(0, toIntRupiah(adminFee)),
-          itemNote: itemNote.trim()
-        }
-      ]
-    }));
     return key;
   },
 
@@ -139,7 +137,7 @@ export const useCartStore = create<CartState>((set) => ({
           productId: null,
           itemName: itemName.trim(),
           categoryName: 'Lainnya',
-          itemType: 'CUSTOM',
+          itemType: 'OTHER',
           unit: 'pcs',
           qty: Math.max(1, toIntRupiah(qty)),
           unitPrice: Math.max(0, toIntRupiah(unitPrice)),
@@ -149,6 +147,92 @@ export const useCartStore = create<CartState>((set) => ({
       ]
     }));
     return key;
+  },
+
+  syncWithCatalog: (products, { userRole, allowCashierPriceEdit }) => {
+    const currentItems = get().items;
+    if (currentItems.length === 0) {
+      return { removedNames: [], updatedPriceNames: [] };
+    }
+
+    const activeMap = new Map<number, PublicProduct | OwnerProduct>();
+    for (const p of products) {
+      activeMap.set(p.id, p);
+    }
+
+    const removedNames: string[] = [];
+    const updatedPriceNames: string[] = [];
+    const nextItems: CartItem[] = [];
+    let anyChanged = false;
+
+    for (const item of currentItems) {
+      if (item.productId === null) {
+        nextItems.push(item);
+        continue;
+      }
+
+      const latest = activeMap.get(item.productId);
+      if (!latest || latest.is_active !== 1) {
+        removedNames.push(item.itemName);
+        anyChanged = true;
+        continue;
+      }
+
+      const isLockedForCashier =
+        userRole === 'CASHIER' &&
+        (latest.item_type === 'PHYSICAL' ||
+          latest.item_type === 'DIGITAL' ||
+          !allowCashierPriceEdit);
+      const wasUnedited =
+        item.catalogSellPrice === undefined || item.unitPrice === item.catalogSellPrice;
+      const nextUnitPrice =
+        isLockedForCashier || wasUnedited ? latest.sell_price : item.unitPrice;
+
+      if (nextUnitPrice !== item.unitPrice) {
+        updatedPriceNames.push(latest.name);
+      }
+
+      const nextCategoryName = latest.category_name || 'Lainnya';
+      const nextTrackStock = latest.track_stock === 1;
+
+      if (
+        nextUnitPrice !== item.unitPrice ||
+        item.catalogSellPrice !== latest.sell_price ||
+        item.itemName !== latest.name ||
+        item.categoryName !== nextCategoryName ||
+        item.itemType !== latest.item_type ||
+        item.unit !== latest.unit ||
+        item.availableStock !== latest.stock ||
+        item.trackStock !== nextTrackStock
+      ) {
+        anyChanged = true;
+        nextItems.push({
+          ...item,
+          itemName: latest.name,
+          categoryName: nextCategoryName,
+          itemType: latest.item_type,
+          unit: latest.unit,
+          unitPrice: nextUnitPrice,
+          catalogSellPrice: latest.sell_price,
+          availableStock: latest.stock,
+          trackStock: nextTrackStock
+        });
+      } else {
+        nextItems.push(item);
+      }
+    }
+
+    if (anyChanged) {
+      set((state) => {
+        const nextSubtotal = computeCartSubtotal(nextItems);
+        return {
+          items: nextItems,
+          discountAmount: Math.min(state.discountAmount, nextSubtotal)
+        };
+      });
+    }
+
+    return { removedNames, updatedPriceNames };
   },
 
   updateQty: (key, qty) =>

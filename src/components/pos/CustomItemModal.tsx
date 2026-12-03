@@ -86,7 +86,7 @@ export function CustomItemModal({ isOpen, onClose, onConfirm }: CustomItemModalP
               autoFocus
               value={itemName}
               onChange={(e) => setItemName(e.target.value)}
-              placeholder="Contoh: Jasa Ketik Dokumen / Scan KTP"
+              placeholder="Contoh: Biaya Kemasan, Jasa Tambahan, Barang Khusus"
               className="input-ranum w-full px-3.5 py-2 text-sm"
             />
           </div>

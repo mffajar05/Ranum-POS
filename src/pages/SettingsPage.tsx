@@ -57,6 +57,9 @@ export function SettingsPage() {
   const [allowCashierDiscount, setAllowCashierDiscount] = useState(
     settings?.allow_cashier_discount === 1
   );
+  const [allowCashierPriceEdit, setAllowCashierPriceEdit] = useState(
+    settings?.allow_cashier_price_edit !== 0
+  );
   const [barcodeScannerEnabled, setBarcodeScannerEnabled] = useState(
     settings?.barcode_scanner_enabled === 1
   );
@@ -108,6 +111,7 @@ export function SettingsPage() {
     setPrinterName(settings.printer_name);
     setRoundingStep(settings.price_rounding_step);
     setAllowCashierDiscount(settings.allow_cashier_discount === 1);
+    setAllowCashierPriceEdit(settings.allow_cashier_price_edit !== 0);
     setBarcodeScannerEnabled(settings.barcode_scanner_enabled === 1);
     setBarcodeBeepEnabled(settings.barcode_beep_enabled !== 0);
     setAllowRememberLogin(settings.allow_remember_login !== 0);
@@ -199,6 +203,8 @@ export function SettingsPage() {
               price_rounding_step: base?.price_rounding_step ?? roundingStep,
               allow_cashier_discount:
                 base !== null ? base.allow_cashier_discount === 1 : allowCashierDiscount,
+              allow_cashier_price_edit:
+                base !== null ? base.allow_cashier_price_edit !== 0 : allowCashierPriceEdit,
               barcode_scanner_enabled:
                 base !== null ? base.barcode_scanner_enabled === 1 : barcodeScannerEnabled,
               barcode_beep_enabled:
@@ -215,6 +221,7 @@ export function SettingsPage() {
               printer_name: base?.printer_name ?? printerName,
               price_rounding_step: roundingStep,
               allow_cashier_discount: allowCashierDiscount,
+              allow_cashier_price_edit: allowCashierPriceEdit,
               barcode_scanner_enabled: barcodeScannerEnabled,
               barcode_beep_enabled: barcodeBeepEnabled,
               allow_remember_login: allowRememberLogin
@@ -550,6 +557,23 @@ export function SettingsPage() {
               <p className="font-bold text-text-primary">Izinkan Kasir Memberi Diskon Transaksi</p>
               <p className="mt-0.5 text-text-muted">
                 Bawaan nonaktif. Jika dimatikan, hanya Pemilik Toko yang dapat mengisi potongan harga langsung di kasir (voucher resmi tetap bisa dipakai).
+              </p>
+            </div>
+          </label>
+
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border-soft bg-subtle/50 p-3.5">
+            <input
+              type="checkbox"
+              checked={allowCashierPriceEdit}
+              onChange={(e) => setAllowCashierPriceEdit(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-brand-orange"
+            />
+            <div className="text-xs">
+              <p className="font-bold text-text-primary">
+                Izinkan Kasir Mengubah Harga Jasa &amp; Lainnya di Keranjang
+              </p>
+              <p className="mt-0.5 text-text-muted">
+                Bawaan aktif untuk layanan yang tarifnya variatif. Matikan jika tarif Jasa di usaha Anda bersifat tetap sesuai katalog (harga Produk Fisik &amp; Digital selalu terkunci untuk Kasir).
               </p>
             </div>
           </label>
@@ -963,6 +987,10 @@ export function SettingsPage() {
                   value: allowCashierDiscount ? 'Diizinkan' : 'Terkunci'
                 },
                 {
+                  label: 'Ubah Harga Jasa (Kasir)',
+                  value: allowCashierPriceEdit ? 'Diizinkan' : 'Terkunci'
+                },
+                {
                   label: 'Fitur Tetap Masuk',
                   value: allowRememberLogin ? 'Aktif' : 'Nonaktif'
                 },
@@ -1092,11 +1120,11 @@ export function SettingsPage() {
                     />
                     <span>
                       <strong className="text-text-primary">
-                        Sertakan Data Contoh Bawaan (5 Kategori &amp; 10 Produk)
+                        Sertakan Data Contoh Bawaan (4 Kategori &amp; 8 Produk)
                       </strong>
                       <span className="mt-0.5 block text-text-muted">
-                        Mengisi 5 kategori dan 10 item contoh ATK, Print, Fotokopi, dan PPOB untuk
-                        simulasi atau uji coba.
+                        Mengisi 4 kategori dan 8 item contoh Produk Fisik, Produk Digital, dan Jasa
+                        untuk simulasi atau uji coba.
                       </span>
                     </span>
                   </label>

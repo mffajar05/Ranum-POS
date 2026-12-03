@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     slug TEXT NOT NULL UNIQUE,
-    default_item_type TEXT NOT NULL CHECK (default_item_type IN ('PRODUCT', 'SERVICE', 'PPOB', 'CUSTOM')),
+    default_item_type TEXT NOT NULL CHECK (default_item_type IN ('PHYSICAL', 'DIGITAL', 'SERVICE', 'OTHER')),
     default_margin_type TEXT NOT NULL DEFAULT 'PERCENT' CHECK (default_margin_type IN ('MANUAL', 'PERCENT', 'FIXED')),
     default_margin_value INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0
@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS products (
     sku TEXT UNIQUE,
     name TEXT NOT NULL,
     category_id INTEGER NOT NULL,
-    item_type TEXT NOT NULL CHECK (item_type IN ('PRODUCT', 'SERVICE', 'PPOB', 'CUSTOM')),
+    item_type TEXT NOT NULL CHECK (item_type IN ('PHYSICAL', 'DIGITAL', 'SERVICE', 'OTHER')),
     unit TEXT NOT NULL DEFAULT 'pcs',
     cost_price INTEGER NOT NULL DEFAULT 0,
     margin_type TEXT NOT NULL DEFAULT 'MANUAL' CHECK (margin_type IN ('MANUAL', 'PERCENT', 'FIXED')),
@@ -73,12 +73,13 @@ CREATE TABLE IF NOT EXISTS transaction_items (
     product_id INTEGER,
     item_name TEXT NOT NULL,
     category_name TEXT NOT NULL,
-    item_type TEXT NOT NULL CHECK (item_type IN ('PRODUCT', 'SERVICE', 'PPOB', 'CUSTOM')),
+    item_type TEXT NOT NULL CHECK (item_type IN ('PHYSICAL', 'DIGITAL', 'SERVICE', 'OTHER')),
     qty INTEGER NOT NULL,
     unit_cost INTEGER NOT NULL DEFAULT 0,
     line_cost INTEGER NOT NULL DEFAULT 0,
     unit_price INTEGER NOT NULL,
     admin_fee INTEGER NOT NULL DEFAULT 0,
+    is_passthrough INTEGER NOT NULL DEFAULT 0,
     line_total INTEGER NOT NULL,
     line_profit INTEGER NOT NULL,
     item_note TEXT,
@@ -107,16 +108,26 @@ CREATE TABLE IF NOT EXISTS stock_logs (
     FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS expense_categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    slug TEXT NOT NULL UNIQUE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS expenses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     expense_date TEXT NOT NULL,
-    category TEXT NOT NULL CHECK (category IN ('OPERATIONAL_PRINT', 'UTILITIES', 'SALARY', 'RENT_MAINTENANCE', 'OTHER')),
+    expense_category_id INTEGER,
+    category TEXT NOT NULL,
     payment_method TEXT NOT NULL DEFAULT 'CASH' CHECK (payment_method IN ('CASH', 'TRANSFER')),
     amount INTEGER NOT NULL CHECK (amount > 0),
     description TEXT NOT NULL,
     user_id INTEGER,
     user_name TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (expense_category_id) REFERENCES expense_categories(id) ON DELETE SET NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
@@ -218,6 +229,7 @@ CREATE TABLE IF NOT EXISTS store_settings (
     printer_name TEXT DEFAULT '',
     price_rounding_step INTEGER NOT NULL DEFAULT 100 CHECK (price_rounding_step IN (0, 100, 500)),
     allow_cashier_discount INTEGER NOT NULL DEFAULT 0,
+    allow_cashier_price_edit INTEGER NOT NULL DEFAULT 1,
     barcode_scanner_enabled INTEGER NOT NULL DEFAULT 0,
     barcode_beep_enabled INTEGER NOT NULL DEFAULT 1,
     allow_remember_login INTEGER NOT NULL DEFAULT 1,

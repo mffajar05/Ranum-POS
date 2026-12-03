@@ -269,7 +269,7 @@ export function FinancePage() {
                   </p>
                   {report.ppobPrincipalVolume > 0 && (
                     <p className="mt-0.5 text-[11px] text-text-muted tabular-nums">
-                      Tagihan titipan pelanggan: {formatRupiah(report.ppobPrincipalVolume)}
+                      Pokok transaksi titipan: {formatRupiah(report.ppobPrincipalVolume)}
                     </p>
                   )}
                 </div>

@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type {
   CheckoutInput,
   CheckoutResult,
+  ItemType,
   OwnerProduct,
   PublicProduct,
   StoreSettings,
@@ -24,13 +25,15 @@ import {
 import { requireAuthenticated } from './rbac.service';
 import { resolveAndValidateVoucher } from './voucher.service';
 
+const VALID_ITEM_TYPES = new Set<ItemType>(['PHYSICAL', 'DIGITAL', 'SERVICE', 'OTHER']);
+
 interface ProductDbRow {
   id: number;
   sku: string | null;
   name: string;
   category_id: number;
   category_name: string;
-  item_type: 'PRODUCT' | 'SERVICE' | 'PPOB' | 'CUSTOM';
+  item_type: ItemType;
   unit: string;
   cost_price: number;
   margin_type: 'MANUAL' | 'PERCENT' | 'FIXED';
@@ -130,9 +133,9 @@ export function setBarcodeScannerEnabled(
 
 /**
  * Menyelesaikan transaksi kasir secara atomik (BEGIN IMMEDIATE ... COMMIT):
- * - Menegakkan RBAC server-side (harga ATK terkunci untuk CASHIER; diskon mengikuti allow_cashier_discount)
+ * - Menegakkan RBAC server-side (harga Produk Fisik & Digital terkunci untuk CASHIER; Jasa/Lainnya & diskon mengikuti kebijakan toko)
  * - Mengambil unit_cost dari DB untuk kalkulasi laba tanpa mengekspos modal ke CASHIER
- * - Mengurangi stok ATK & mencatat stock_logs (OUT/SALE)
+ * - Mengurangi stok produk lacak stok & mencatat stock_logs (OUT/SALE)
  * - Mencatat TX_CREATE di activity_logs
  */
 export function checkoutTransaction(
@@ -179,12 +182,13 @@ export function checkoutTransaction(
     productId: number | null;
     itemName: string;
     categoryName: string;
-    itemType: 'PRODUCT' | 'SERVICE' | 'PPOB' | 'CUSTOM';
+    itemType: ItemType;
     qty: number;
     unitCost: number;
     lineCost: number;
     unitPrice: number;
     adminFee: number;
+    isPassthrough: boolean;
     lineTotal: number;
     lineProfit: number;
     itemNote: string | null;
@@ -193,6 +197,8 @@ export function checkoutTransaction(
     priceAdjusted: boolean;
     fifoAllocations: FifoAllocation[];
   }
+
+  const allowCashierPriceEdit = settings.allow_cashier_price_edit !== 0;
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -218,6 +224,9 @@ export function checkoutTransaction(
       }
 
       const itemType = dbProd ? dbProd.item_type : rawItem.itemType;
+      if (!VALID_ITEM_TYPES.has(itemType)) {
+        throw new Error(`Tipe item untuk "${rawItem.itemName}" tidak valid.`);
+      }
       const itemName = (rawItem.itemName || dbProd?.name || 'Item').trim();
       const categoryName = (rawItem.categoryName || dbProd?.category_name || 'Lainnya').trim();
       const trackStock = Boolean(dbProd && dbProd.track_stock === 1);
@@ -237,27 +246,22 @@ export function checkoutTransaction(
       let adminFee = Math.max(0, toIntRupiah(rawItem.adminFee ?? 0));
       let priceAdjusted = false;
 
-      if (itemType === 'PRODUCT' && dbProd) {
-        // RBAC Server-Side: harga barang ATK terkunci sesuai katalog untuk CASHIER
-        if (authed.role === 'CASHIER') {
+      if (dbProd) {
+        const isLockedCatalogType = itemType === 'PHYSICAL' || itemType === 'DIGITAL';
+        const lockedForCashier =
+          authed.role === 'CASHIER' && (isLockedCatalogType || !allowCashierPriceEdit);
+
+        if (lockedForCashier) {
           unitPrice = dbProd.sell_price;
         } else if (unitPrice !== dbProd.sell_price) {
           priceAdjusted = true;
         }
         adminFee = 0;
-      } else if (itemType === 'SERVICE' && dbProd) {
-        if (unitPrice !== dbProd.sell_price) {
-          priceAdjusted = true;
-        }
-        adminFee = 0;
-      } else if (itemType === 'PPOB') {
-        if (unitPrice <= 0 && adminFee <= 0) {
-          throw new Error(`Nominal tagihan atau biaya admin untuk "${itemName}" harus diisi.`);
-        }
-      } else {
-        // CUSTOM
-        adminFee = 0;
+      } else if (unitPrice <= 0 && adminFee <= 0) {
+        throw new Error(`Harga satuan untuk item cepat "${itemName}" harus lebih dari Rp0.`);
       }
+
+      const isPassthrough = !dbProd && adminFee > 0;
 
       const calc = calculateLineAmounts({
         itemType,
@@ -278,6 +282,7 @@ export function checkoutTransaction(
         lineCost: calc.lineCost,
         unitPrice,
         adminFee,
+        isPassthrough,
         lineTotal: calc.lineTotal,
         lineProfit: calc.lineProfit,
         itemNote: rawItem.itemNote?.trim() || null,
@@ -307,7 +312,7 @@ export function checkoutTransaction(
     if (rawVoucherCode) {
       if (preTotals.discountableSubtotal <= 0 && preTotals.ppobPrincipalTotal > 0) {
         throw new Error(
-          'Voucher diskon tidak dapat digunakan hanya untuk pokok tagihan pembayaran online (PPOB) tanpa biaya jasa atau barang.'
+          'Voucher diskon tidak dapat digunakan hanya untuk pokok transaksi titipan tanpa biaya layanan atau produk.'
         );
       }
       const validated = resolveAndValidateVoucher(
@@ -376,8 +381,8 @@ export function checkoutTransaction(
     const insertItemStmt = db.prepare(
       `INSERT INTO transaction_items
         (transaction_id, product_id, item_name, category_name, item_type, qty, unit_cost, line_cost,
-         unit_price, admin_fee, line_total, line_profit, item_note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         unit_price, admin_fee, is_passthrough, line_total, line_profit, item_note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     const updateStockStmt = db.prepare(
@@ -407,6 +412,7 @@ export function checkoutTransaction(
         line.lineCost,
         line.unitPrice,
         line.adminFee,
+        line.isPassthrough ? 1 : 0,
         line.lineTotal,
         line.lineProfit,
         line.itemNote

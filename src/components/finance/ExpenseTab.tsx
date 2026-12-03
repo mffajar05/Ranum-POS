@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Edit3, PlusCircle, RotateCcw, Trash2, X } from 'lucide-react';
+import { Edit3, Plus, PlusCircle, RotateCcw, Settings2, Trash2, X } from 'lucide-react';
 import type {
-  ExpenseCategory,
+  ExpenseCategoryRecord,
   ExpenseItem,
   ExpensePaymentMethod,
   ExpenseUpdateInput
@@ -9,6 +9,10 @@ import type {
 import { formatDateId, formatRupiah } from '@/lib/format';
 import { getPosApi, unwrapResult } from '@/lib/ipc';
 import { useToastStore } from '@/store/useToastStore';
+import {
+  ExpenseCategoryManagerModal,
+  QUICK_EXPENSE_CATEGORY_SUGGESTIONS
+} from '@/components/finance/ExpenseCategoryManagerModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { NumberInput } from '@/components/ui/NumberInput';
 
@@ -17,18 +21,6 @@ interface ExpenseTabProps {
 }
 
 type ExpensePreset = 'TODAY' | 'WEEK' | 'MONTH' | 'ALL' | 'CUSTOM';
-
-const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
-  { value: 'OPERATIONAL_PRINT', label: 'Kebutuhan Cetak & Fotokopi' },
-  { value: 'UTILITIES', label: 'Listrik & Internet' },
-  { value: 'SALARY', label: 'Gaji Karyawan' },
-  { value: 'RENT_MAINTENANCE', label: 'Sewa & Perawatan Toko' },
-  { value: 'OTHER', label: 'Biaya Lainnya' }
-];
-
-const CATEGORY_LABEL_MAP: Record<ExpenseCategory, string> = Object.fromEntries(
-  EXPENSE_CATEGORIES.map((c) => [c.value, c.label])
-) as Record<ExpenseCategory, string>;
 
 function toIsoDate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
@@ -60,35 +52,77 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
   const formCardRef = useRef<HTMLDivElement>(null);
 
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
+  const [expenseCategories, setExpenseCategories] = useState<ExpenseCategoryRecord[]>([]);
   const [loading, setLoading] = useState(false);
 
   // Form tambah / edit pengeluaran rutin
   const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
   const [expenseDate, setExpenseDate] = useState(() => toIsoDate(new Date()));
-  const [category, setCategory] = useState<ExpenseCategory>('OPERATIONAL_PRINT');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | ''>('');
   const [paymentMethod, setPaymentMethod] = useState<ExpensePaymentMethod>('CASH');
   const [amount, setAmount] = useState<number>(0);
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [pendingUpdate, setPendingUpdate] = useState<ExpenseUpdateInput | null>(null);
 
-  // Filter daftar (default Bulan Ini agar mudah dipantau)
+  // Tambah kategori biaya cepat (inline) & modal kelola kategori
+  const [showQuickAddCat, setShowQuickAddCat] = useState(false);
+  const [quickCatName, setQuickCatName] = useState('');
+  const [addingQuickCat, setAddingQuickCat] = useState(false);
+  const quickCatLockRef = useRef(false);
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+
+  // Filter daftar (default Bulan Ini; token stabil 'ALL' | 'id:<id>' | 'name:<nama>')
   const initialRange = getExpensePresetRange('MONTH');
   const [preset, setPreset] = useState<ExpensePreset>('MONTH');
   const [filterStart, setFilterStart] = useState(initialRange.start);
   const [filterEnd, setFilterEnd] = useState(initialRange.end);
-  const [filterCategory, setFilterCategory] = useState<ExpenseCategory | 'ALL'>('ALL');
+  const [filterCategory, setFilterCategory] = useState<string>('ALL');
   const [deleteTarget, setDeleteTarget] = useState<ExpenseItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const loadExpenseCategories = useCallback(
+    async (preferredCategoryId?: number) => {
+      try {
+        const list = unwrapResult(await getPosApi().listExpenseCategories());
+        setExpenseCategories(list);
+        setSelectedCategoryId((prev) => {
+          if (preferredCategoryId && list.some((c) => c.id === preferredCategoryId)) {
+            return preferredCategoryId;
+          }
+          if (prev !== '' && list.some((c) => c.id === prev)) {
+            return prev;
+          }
+          return list[0]?.id ?? '';
+        });
+        setFilterCategory((prev) => {
+          if (prev.startsWith('id:')) {
+            const targetId = Number(prev.slice(3));
+            return list.some((c) => c.id === targetId) ? prev : 'ALL';
+          }
+          return prev;
+        });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal memuat kategori biaya.', 'error');
+      }
+    },
+    [showToast]
+  );
 
   const loadExpenses = useCallback(async () => {
     setLoading(true);
     try {
+      const catFilterPayload = filterCategory.startsWith('id:')
+        ? { expenseCategoryId: Number(filterCategory.slice(3)) }
+        : filterCategory.startsWith('name:')
+          ? { category: filterCategory.slice(5) }
+          : {};
+
       const data = unwrapResult(
         await getPosApi().listExpenses({
           startDate: filterStart || undefined,
           endDate: filterEnd || undefined,
-          category: filterCategory
+          ...catFilterPayload
         })
       );
       setExpenses(data);
@@ -100,13 +134,17 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
   }, [filterStart, filterEnd, filterCategory, showToast]);
 
   useEffect(() => {
+    void loadExpenseCategories();
+  }, [loadExpenseCategories]);
+
+  useEffect(() => {
     void loadExpenses();
   }, [loadExpenses]);
 
   const resetForm = () => {
     setEditingExpense(null);
     setExpenseDate(toIsoDate(new Date()));
-    setCategory('OPERATIONAL_PRINT');
+    setSelectedCategoryId(expenseCategories[0]?.id ?? '');
     setPaymentMethod('CASH');
     setAmount(0);
     setDescription('');
@@ -115,7 +153,12 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
   const startEdit = (exp: ExpenseItem) => {
     setEditingExpense(exp);
     setExpenseDate(exp.expense_date);
-    setCategory(exp.category);
+    const matched =
+      (exp.expense_category_id
+        ? expenseCategories.find((c) => c.id === exp.expense_category_id)
+        : undefined) ??
+      expenseCategories.find((c) => c.name.toLowerCase() === exp.category.toLowerCase());
+    setSelectedCategoryId(matched?.id ?? expenseCategories[0]?.id ?? '');
     setPaymentMethod(exp.payment_method);
     setAmount(exp.amount);
     setDescription(exp.description);
@@ -129,13 +172,47 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
     setFilterEnd(range.end);
   };
 
+  const handleCreateQuickCategory = async (rawName: string) => {
+    if (quickCatLockRef.current || addingQuickCat) return;
+    const clean = rawName.trim();
+    if (clean.length < 2) {
+      showToast('Nama kategori biaya minimal 2 karakter.', 'warning');
+      return;
+    }
+    quickCatLockRef.current = true;
+    setAddingQuickCat(true);
+    try {
+      const created = unwrapResult(await getPosApi().createExpenseCategory({ name: clean }));
+      showToast(`Kategori biaya "${created.name}" ditambahkan.`, 'success');
+      setQuickCatName('');
+      setShowQuickAddCat(false);
+      await loadExpenseCategories(created.id);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menambah kategori biaya.', 'error');
+    } finally {
+      quickCatLockRef.current = false;
+      setAddingQuickCat(false);
+    }
+  };
+
+  const selectedCategoryRecord =
+    selectedCategoryId !== ''
+      ? expenseCategories.find((c) => c.id === selectedCategoryId)
+      : undefined;
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (selectedCategoryId === '' || !selectedCategoryRecord) {
+      showToast('Pilih atau tambahkan kategori biaya terlebih dahulu.', 'warning');
+      return;
+    }
+
     if (editingExpense) {
       setPendingUpdate({
         id: editingExpense.id,
         expenseDate,
-        category,
+        expenseCategoryId: selectedCategoryRecord.id,
+        category: selectedCategoryRecord.name,
         paymentMethod,
         amount,
         description: description.trim()
@@ -148,7 +225,8 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
       await getPosApi()
         .createExpense({
           expenseDate,
-          category,
+          expenseCategoryId: selectedCategoryRecord.id,
+          category: selectedCategoryRecord.name,
           paymentMethod,
           amount,
           description
@@ -158,7 +236,7 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
       showToast('Pengeluaran toko berhasil dicatat.', 'success');
       setAmount(0);
       setDescription('');
-      await Promise.all([loadExpenses(), onExpenseChanged?.()]);
+      await Promise.all([loadExpenses(), loadExpenseCategories(selectedCategoryRecord.id), onExpenseChanged?.()]);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menyimpan pengeluaran.', 'error');
     } finally {
@@ -174,7 +252,7 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
       showToast('Catatan pengeluaran berhasil diperbarui.', 'success');
       setPendingUpdate(null);
       resetForm();
-      await Promise.all([loadExpenses(), onExpenseChanged?.()]);
+      await Promise.all([loadExpenses(), loadExpenseCategories(), onExpenseChanged?.()]);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memperbarui pengeluaran.', 'error');
     } finally {
@@ -190,9 +268,17 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
       if (editingExpense?.id === deleteTarget.id) {
         resetForm();
       }
+      const shouldResetFilter = filterCategory !== 'ALL' && expenses.length <= 1;
+      if (shouldResetFilter) {
+        setFilterCategory('ALL');
+      }
       setDeleteTarget(null);
       showToast('Catatan pengeluaran berhasil dihapus.', 'info');
-      await Promise.all([loadExpenses(), onExpenseChanged?.()]);
+      if (shouldResetFilter) {
+        await Promise.all([loadExpenseCategories(), onExpenseChanged?.()]);
+      } else {
+        await Promise.all([loadExpenses(), loadExpenseCategories(), onExpenseChanged?.()]);
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menghapus pengeluaran.', 'error');
     } finally {
@@ -206,18 +292,40 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
   );
 
   const categoryTotals = useMemo(() => {
-    const map = new Map<ExpenseCategory, number>();
+    const map = new Map<string, number>();
     for (const exp of expenses) {
       map.set(exp.category, (map.get(exp.category) ?? 0) + exp.amount);
     }
     return Array.from(map.entries())
-      .map(([cat, total]) => ({
-        category: cat,
-        label: CATEGORY_LABEL_MAP[cat] ?? cat,
-        total
-      }))
+      .map(([cat, total]) => {
+        const matched = expenseCategories.find(
+          (c) => c.name.toLowerCase() === cat.toLowerCase()
+        );
+        return {
+          category: cat,
+          filterValue: matched ? `id:${matched.id}` : `name:${cat}`,
+          label: cat,
+          total
+        };
+      })
       .sort((a, b) => b.total - a.total);
-  }, [expenses]);
+  }, [expenses, expenseCategories]);
+
+  const filterCategoryOptions = useMemo(() => {
+    const options: Array<{ value: string; label: string }> = expenseCategories.map((c) => ({
+      value: `id:${c.id}`,
+      label: c.name
+    }));
+    const knownLower = new Set(expenseCategories.map((c) => c.name.toLowerCase()));
+    for (const exp of expenses) {
+      const cat = exp.category?.trim();
+      if (cat && !knownLower.has(cat.toLowerCase())) {
+        knownLower.add(cat.toLowerCase());
+        options.push({ value: `name:${cat}`, label: cat });
+      }
+    }
+    return options;
+  }, [expenseCategories, expenses]);
 
   const hasCustomFilter = preset !== 'MONTH' || filterCategory !== 'ALL';
 
@@ -261,20 +369,123 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-text-primary">
-              Kategori Biaya *
-            </label>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
-              className="input-ranum w-full px-3 py-2 text-sm"
-            >
-              {EXPENSE_CATEGORIES.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="block text-xs font-semibold text-text-primary">
+                Kategori Biaya *
+              </label>
+              <div className="flex items-center gap-2">
+                {expenseCategories.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickAddCat((v) => !v)}
+                    className="text-[11px] font-semibold text-brand-orange hover:underline"
+                  >
+                    {showQuickAddCat ? 'Tutup Input' : '+ Baru'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsCategoryModalOpen(true)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-navy hover:underline"
+                >
+                  <Settings2 className="h-3 w-3" />
+                  <span>Kelola</span>
+                </button>
+              </div>
+            </div>
+
+            {expenseCategories.length === 0 ? (
+              <div className="space-y-2.5 rounded-xl border border-brand-orange/35 bg-brand-orange/5 p-3">
+                <p className="text-xs font-semibold text-brand-navy">
+                  Buat kategori biaya sesuai pengeluaran toko Anda:
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={60}
+                    disabled={addingQuickCat}
+                    value={quickCatName}
+                    onChange={(e) => setQuickCatName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleCreateQuickCategory(quickCatName);
+                      }
+                    }}
+                    placeholder="Ketik kategori (misal: Listrik & Internet)"
+                    className="input-ranum min-w-0 flex-1 bg-card px-2.5 py-1.5 text-xs disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    disabled={addingQuickCat || quickCatName.trim().length < 2}
+                    onClick={() => void handleCreateQuickCategory(quickCatName)}
+                    className="btn-primary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
+                  >
+                    Tambah
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {QUICK_EXPENSE_CATEGORY_SUGGESTIONS.slice(0, 6).map((sug) => (
+                    <button
+                      key={sug}
+                      type="button"
+                      disabled={addingQuickCat}
+                      onClick={() => void handleCreateQuickCategory(sug)}
+                      className="inline-flex items-center gap-0.5 rounded-full border border-border-soft bg-card px-2 py-0.5 text-[11px] font-medium text-text-primary hover:border-brand-orange hover:text-brand-navy"
+                    >
+                      <Plus className="h-2.5 w-2.5 text-brand-orange" />
+                      <span>{sug}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <>
+                <select
+                  value={selectedCategoryId}
+                  onChange={(e) =>
+                    setSelectedCategoryId(e.target.value ? Number(e.target.value) : '')
+                  }
+                  className="input-ranum w-full px-3 py-2 text-sm"
+                >
+                  {expenseCategories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+
+                {showQuickAddCat && (
+                  <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-border-soft bg-subtle/70 p-2">
+                    <input
+                      type="text"
+                      autoFocus
+                      maxLength={60}
+                      disabled={addingQuickCat}
+                      value={quickCatName}
+                      onChange={(e) => setQuickCatName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleCreateQuickCategory(quickCatName);
+                        }
+                      }}
+                      placeholder="Nama kategori biaya baru..."
+                      className="input-ranum min-w-0 flex-1 bg-card px-2.5 py-1.5 text-xs disabled:opacity-50"
+                    />
+                    <button
+                      type="button"
+                      disabled={addingQuickCat || quickCatName.trim().length < 2}
+                      onClick={() => void handleCreateQuickCategory(quickCatName)}
+                      className="btn-primary shrink-0 px-3 py-1.5 text-xs disabled:opacity-50"
+                    >
+                      Simpan
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
             <p className="mt-1 text-[11px] text-text-muted">
               Belanja stok barang dagangan merupakan aset dan dicatat di menu{' '}
               <strong>Produk &amp; Stok</strong>.
@@ -328,14 +539,19 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
               minLength={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Contoh: Beli tinta printer hitam 2 botol"
+              placeholder="Contoh: Bayar listrik bulanan atau beli plastik kemasan"
               className="input-ranum w-full px-3 py-2 text-sm"
             />
           </div>
 
           <button
             type="submit"
-            disabled={submitting || amount <= 0 || description.trim().length < 3}
+            disabled={
+              submitting ||
+              selectedCategoryId === '' ||
+              amount <= 0 ||
+              description.trim().length < 3
+            }
             className="btn-primary w-full py-2.5 text-sm"
           >
             {submitting
@@ -392,13 +608,13 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
               </label>
               <select
                 value={filterCategory}
-                onChange={(e) => setFilterCategory(e.target.value as ExpenseCategory | 'ALL')}
+                onChange={(e) => setFilterCategory(e.target.value)}
                 className="input-ranum w-full px-3 py-1.5 text-xs"
               >
                 <option value="ALL">Semua Kategori</option>
-                {EXPENSE_CATEGORIES.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
+                {filterCategoryOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
@@ -459,7 +675,7 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
                 <button
                   key={ct.category}
                   type="button"
-                  onClick={() => setFilterCategory(ct.category)}
+                  onClick={() => setFilterCategory(ct.filterValue)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border-soft bg-subtle/60 px-2.5 py-1 text-[11px] transition-colors hover:bg-subtle"
                 >
                   <span className="font-medium text-text-muted">{ct.label}:</span>
@@ -498,7 +714,7 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">
                       <span className="rounded-full bg-subtle px-2.5 py-0.5 text-xs font-semibold text-brand-navy">
-                        {CATEGORY_LABEL_MAP[exp.category] ?? exp.category}
+                        {exp.category}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-xs text-text-primary">
@@ -553,6 +769,20 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
         </div>
       </div>
 
+      {/* Modal Kelola Kategori Biaya */}
+      <ExpenseCategoryManagerModal
+        isOpen={isCategoryModalOpen}
+        categories={expenseCategories}
+        onClose={() => setIsCategoryModalOpen(false)}
+        onChanged={async (preferredId) => {
+          await Promise.all([
+            loadExpenseCategories(preferredId),
+            loadExpenses(),
+            onExpenseChanged?.()
+          ]);
+        }}
+      />
+
       {/* Konfirmasi Edit Pengeluaran */}
       <ConfirmDialog
         isOpen={Boolean(pendingUpdate)}
@@ -562,7 +792,7 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
           editingExpense && pendingUpdate
             ? [
                 { label: 'Tanggal', value: formatDateId(pendingUpdate.expenseDate) },
-                { label: 'Kategori', value: CATEGORY_LABEL_MAP[pendingUpdate.category] },
+                { label: 'Kategori', value: pendingUpdate.category || '-' },
                 {
                   label: 'Jumlah',
                   value:
@@ -590,7 +820,7 @@ export function ExpenseTab({ onExpenseChanged }: ExpenseTabProps) {
           deleteTarget
             ? [
                 { label: 'Tanggal', value: formatDateId(deleteTarget.expense_date) },
-                { label: 'Kategori', value: CATEGORY_LABEL_MAP[deleteTarget.category] },
+                { label: 'Kategori', value: deleteTarget.category },
                 { label: 'Keterangan', value: deleteTarget.description },
                 { label: 'Jumlah', value: formatRupiah(deleteTarget.amount) }
               ]

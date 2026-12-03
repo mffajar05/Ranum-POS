@@ -1,7 +1,7 @@
 {
   "name": "ranum-pos",
   "version": "1.0.0",
-  "description": "Ranum Pos — Aplikasi Point of Sale (POS) Desktop Lokal 100% Offline untuk ATK & Layanan Cetak",
+  "description": "Ranum Pos — Aplikasi Point of Sale (POS) Desktop Lokal 100% Offline untuk Usaha Ritel, Jasa & Produk Digital",
   "main": "out/main/index.js",
   "private": true,
   "scripts": {

@@ -538,7 +538,7 @@ export function StockMovementModal({
                 mode === 'RESTOCK'
                   ? 'Contoh: Nota #012 / beli 1 dus'
                   : mode === 'OUT'
-                    ? 'Contoh: 1 rim kertas dipakai mesin print toko'
+                    ? 'Contoh: Dipakai untuk keperluan operasional toko'
                     : 'Contoh: Hasil hitung ulang stok di rak'
               }
               className="input-ranum w-full px-3 py-2 text-sm"

@@ -70,17 +70,17 @@ describe('Kalkulasi Margin, Pembulatan, Laba & Kembalian (Integer Rupiah)', () =
     expect(gainStats.isBelowCost).toBe(false);
   });
 
-  it('menghitung subtotal, diskon, laba ATK/Jasa/PPOB/Custom dan kembalian dengan akurat', () => {
+  it('menghitung subtotal, diskon, laba Produk Fisik/Digital/Jasa/Lainnya dan kembalian dengan akurat', () => {
     const totals = calculateCartTotals(
       [
-        // ATK: 2 x Rp3.000 (modal Rp2.000) -> total 6.000, laba 2.000
-        { itemType: 'PRODUCT', qty: 2, unitCost: 2000, unitPrice: 3000 },
-        // Print: 10 x Rp500 (modal Rp150) -> total 5.000, laba 3.500
+        // Produk Fisik: 2 x Rp3.000 (modal Rp2.000) -> total 6.000, laba 2.000
+        { itemType: 'PHYSICAL', qty: 2, unitCost: 2000, unitPrice: 3000 },
+        // Jasa: 10 x Rp500 (modal Rp150) -> total 5.000, laba 3.500
         { itemType: 'SERVICE', qty: 10, unitCost: 150, unitPrice: 500 },
-        // PPOB: tagihan Rp100.000 + admin Rp2.500 -> total 102.500, laba HANYA 2.500!
-        { itemType: 'PPOB', qty: 1, unitCost: 0, unitPrice: 100000, adminFee: 2500 },
-        // Custom: 1 x Rp4.000 (modal 0) -> total 4.000, laba 4.000
-        { itemType: 'CUSTOM', qty: 1, unitCost: 0, unitPrice: 4000 }
+        // Kompatibilitas historis adminFee: pokok Rp100.000 + admin Rp2.500 -> total 102.500, laba 2.500
+        { itemType: 'DIGITAL', qty: 1, unitCost: 0, unitPrice: 100000, adminFee: 2500 },
+        // Lainnya: 1 x Rp4.000 (modal 0) -> total 4.000, laba 4.000
+        { itemType: 'OTHER', qty: 1, unitCost: 0, unitPrice: 4000 }
       ],
       1000
     );
@@ -143,14 +143,16 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
       role: 'CASHIER'
     });
 
-    const atkCat = db.prepare(`SELECT id FROM categories WHERE slug = 'atk'`).get() as { id: number };
+    const physCat = db.prepare(`SELECT id FROM categories WHERE slug = 'produk-fisik'`).get() as {
+      id: number;
+    };
 
     // CASHIER tidak boleh create product
     expect(() =>
       createProduct(db, cashier, {
         name: 'Ilegal',
-        categoryId: atkCat.id,
-        itemType: 'PRODUCT',
+        categoryId: physCat.id,
+        itemType: 'PHYSICAL',
         unit: 'pcs',
         costPrice: 1000,
         marginType: 'FIXED',
@@ -165,9 +167,9 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
     // OWNER membuat produk baru dengan stok awal 20
     const created = createProduct(db, owner, {
       sku: '8991234567890',
-      name: 'Pensil 2B Faber-Castell',
-      categoryId: atkCat.id,
-      itemType: 'PRODUCT',
+      name: 'Kabel Data Fast Charging',
+      categoryId: physCat.id,
+      itemType: 'PHYSICAL',
       unit: 'pcs',
       costPrice: 3000,
       marginType: 'PERCENT',
@@ -185,8 +187,8 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
       id: created.id,
       sku: created.sku,
       name: created.name,
-      categoryId: atkCat.id,
-      itemType: 'PRODUCT',
+      categoryId: physCat.id,
+      itemType: 'PHYSICAL',
       unit: 'pcs',
       costPrice: 3200,
       marginType: 'FIXED',
@@ -247,7 +249,7 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
     const sheet = wb.getWorksheet('Kartu Stok');
     expect(sheet).toBeDefined();
     const allText = JSON.stringify(sheet?.getSheetValues() ?? []);
-    expect(allText).toContain('Pensil 2B Faber-Castell');
+    expect(allText).toContain('Kabel Data Fast Charging');
 
     // Nonaktifkan produk
     const deactivated = toggleProductActive(db, owner, created.id, false);
@@ -276,84 +278,84 @@ describe('Integrasi Fase 2 — Produk, Kartu Stok, Checkout Atomik & RBAC Kasir'
     expect(updatedSettings.barcode_scanner_enabled).toBe(1);
 
     // Lookup SKU oleh kasir tidak boleh mengandung cost_price
-    const foundPen = findProductBySku(db, cashier, 'ATK-PEN-AE7');
-    expect(foundPen).not.toBeNull();
-    expect('cost_price' in foundPen!).toBe(false);
-    expect(foundPen!.sell_price).toBe(3000);
-    const initialStock = foundPen!.stock;
+    const foundProd = findProductBySku(db, cashier, 'PRD-FSK-001');
+    expect(foundProd).not.toBeNull();
+    expect('cost_price' in foundProd!).toBe(false);
+    expect(foundProd!.sell_price).toBe(15000);
+    const initialStock = foundProd!.stock;
 
     // 1) Kasir mencoba memberi diskon saat allow_cashier_discount = 0 -> DITOLAK
     expect(() =>
       checkoutTransaction(db, cashier, {
         items: [
           {
-            productId: foundPen!.id,
-            itemName: foundPen!.name,
-            categoryName: 'ATK',
-            itemType: 'PRODUCT',
+            productId: foundProd!.id,
+            itemName: foundProd!.name,
+            categoryName: 'Produk Fisik',
+            itemType: 'PHYSICAL',
             qty: 1,
-            unitPrice: 3000
+            unitPrice: 15000
           }
         ],
         paymentMethod: 'CASH',
         discountAmount: 500,
-        paidAmount: 5000
+        paidAmount: 20000
       })
     ).toThrow(/Kasir tidak diizinkan/);
 
-    // 2) Kasir mencoba menurunkan harga ATK menjadi Rp100 -> SERVER MEMAKSA HARGA KATALOG Rp3.000!
+    // 2) Kasir mencoba menurunkan harga Produk Fisik menjadi Rp100 -> SERVER MEMAKSA HARGA KATALOG Rp15.000!
     const tx1 = checkoutTransaction(db, cashier, {
       items: [
         {
-          productId: foundPen!.id,
-          itemName: foundPen!.name,
-          categoryName: 'ATK',
-          itemType: 'PRODUCT',
+          productId: foundProd!.id,
+          itemName: foundProd!.name,
+          categoryName: 'Produk Fisik',
+          itemType: 'PHYSICAL',
           qty: 2,
-          unitPrice: 100 // manipulasi harga ATK -> harus diabaikan oleh server
+          unitPrice: 100 // manipulasi harga -> harus diabaikan oleh server
         },
         {
           productId: null,
-          itemName: 'Transfer BRI',
-          categoryName: 'Pembayaran Online',
-          itemType: 'PPOB',
+          itemName: 'Voucher Digital',
+          categoryName: 'Produk Digital',
+          itemType: 'DIGITAL',
           qty: 1,
           unitPrice: 50000,
           adminFee: 3000,
-          itemNote: 'Rek 123456'
+          itemNote: 'ID 123456'
         }
       ],
       paymentMethod: 'CASH',
       discountAmount: 0,
-      paidAmount: 60000
+      paidAmount: 85000
     });
 
     expect(tx1.invoiceNumber).toMatch(/^INV-\d{8}-0001$/);
-    expect(tx1.totalAmount).toBe(59000); // (2 * 3000) + (50000 + 3000)
-    expect(tx1.changeAmount).toBe(1000);
+    expect(tx1.totalAmount).toBe(83000); // (2 * 15000) + (50000 + 3000)
+    expect(tx1.changeAmount).toBe(2000);
     expect(tx1.cashierName).toBe('Kasir Shift 1');
 
     // Verifikasi stok berkurang 2 & stock_logs tercatat SALE
-    const penAfter = db.prepare(`SELECT stock FROM products WHERE id = ?`).get(foundPen!.id) as {
+    const prodAfter = db.prepare(`SELECT stock FROM products WHERE id = ?`).get(foundProd!.id) as {
       stock: number;
     };
-    expect(penAfter.stock).toBe(initialStock - 2);
+    expect(prodAfter.stock).toBe(initialStock - 2);
 
     const txRow = db
       .prepare(`SELECT total_cost, total_profit FROM transactions WHERE id = ?`)
       .get(tx1.transactionId) as { total_cost: number; total_profit: number };
-    // Laba = 2 * (3000 - 2000) + 3000 admin PPOB = 5000
-    expect(txRow.total_cost).toBe(4000);
-    expect(txRow.total_profit).toBe(5000);
+    // Laba = 2 * (15000 - 10000) + 3000 = 13000
+    expect(txRow.total_cost).toBe(20000);
+    expect(txRow.total_profit).toBe(13000);
 
     // Transaksi kedua mendapat urutan 0002
     const tx2 = checkoutTransaction(db, owner, {
       items: [
         {
           productId: null,
-          itemName: 'Jasa Ketik Kilat',
+          itemName: 'Biaya Tambahan',
           categoryName: 'Lainnya',
-          itemType: 'CUSTOM',
+          itemType: 'OTHER',
           qty: 1,
           unitPrice: 10000
         }

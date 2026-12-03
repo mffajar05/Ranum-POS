@@ -1,10 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { ItemType, MarginType } from '../../src/types/pos';
 
 interface SeedCategory {
   name: string;
   slug: string;
-  default_item_type: 'PRODUCT' | 'SERVICE' | 'PPOB' | 'CUSTOM';
-  default_margin_type: 'MANUAL' | 'PERCENT' | 'FIXED';
+  default_item_type: ItemType;
+  default_margin_type: MarginType;
   default_margin_value: number;
   sort_order: number;
 }
@@ -13,10 +14,10 @@ interface SeedProduct {
   sku: string | null;
   name: string;
   category_slug: string;
-  item_type: 'PRODUCT' | 'SERVICE' | 'PPOB' | 'CUSTOM';
+  item_type: ItemType;
   unit: string;
   cost_price: number;
-  margin_type: 'MANUAL' | 'PERCENT' | 'FIXED';
+  margin_type: MarginType;
   margin_value: number;
   sell_price: number;
   track_stock: number;
@@ -26,184 +27,148 @@ interface SeedProduct {
 
 const DEFAULT_CATEGORIES: SeedCategory[] = [
   {
-    name: 'ATK',
-    slug: 'atk',
-    default_item_type: 'PRODUCT',
+    name: 'Produk Fisik',
+    slug: 'produk-fisik',
+    default_item_type: 'PHYSICAL',
     default_margin_type: 'PERCENT',
     default_margin_value: 25,
     sort_order: 1
   },
   {
-    name: 'Print',
-    slug: 'print',
-    default_item_type: 'SERVICE',
+    name: 'Produk Digital',
+    slug: 'produk-digital',
+    default_item_type: 'DIGITAL',
     default_margin_type: 'MANUAL',
     default_margin_value: 0,
     sort_order: 2
   },
   {
-    name: 'Fotokopi',
-    slug: 'fotokopi',
+    name: 'Jasa',
+    slug: 'jasa',
     default_item_type: 'SERVICE',
     default_margin_type: 'MANUAL',
     default_margin_value: 0,
     sort_order: 3
   },
   {
-    name: 'Pembayaran Online',
-    slug: 'pembayaran-online',
-    default_item_type: 'PPOB',
-    default_margin_type: 'FIXED',
-    default_margin_value: 2500,
-    sort_order: 4
-  },
-  {
     name: 'Lainnya',
     slug: 'lainnya',
-    default_item_type: 'CUSTOM',
+    default_item_type: 'OTHER',
     default_margin_type: 'MANUAL',
     default_margin_value: 0,
-    sort_order: 5
+    sort_order: 4
   }
 ];
 
 const DEFAULT_PRODUCTS: SeedProduct[] = [
   {
-    sku: 'SVC-PRT-BW',
-    name: 'Print Hitam Putih A4',
-    category_slug: 'print',
-    item_type: 'SERVICE',
-    unit: 'lembar',
-    cost_price: 150,
-    margin_type: 'MANUAL',
-    margin_value: 0,
-    sell_price: 500,
-    track_stock: 0,
-    stock: 0,
-    min_stock: 0
-  },
-  {
-    sku: 'SVC-PRT-CLR',
-    name: 'Print Warna A4',
-    category_slug: 'print',
-    item_type: 'SERVICE',
-    unit: 'lembar',
-    cost_price: 500,
-    margin_type: 'MANUAL',
-    margin_value: 0,
-    sell_price: 1500,
-    track_stock: 0,
-    stock: 0,
-    min_stock: 0
-  },
-  {
-    sku: 'SVC-FC-A4',
-    name: 'Fotokopi A4/F4',
-    category_slug: 'fotokopi',
-    item_type: 'SERVICE',
-    unit: 'lembar',
-    cost_price: 100,
-    margin_type: 'MANUAL',
-    margin_value: 0,
-    sell_price: 300,
-    track_stock: 0,
-    stock: 0,
-    min_stock: 0
-  },
-  {
-    sku: 'SVC-JLD-LKB',
-    name: 'Jilid Lakban',
-    category_slug: 'print',
-    item_type: 'SERVICE',
-    unit: 'paket',
-    cost_price: 1500,
-    margin_type: 'MANUAL',
-    margin_value: 0,
-    sell_price: 5000,
-    track_stock: 0,
-    stock: 0,
-    min_stock: 0
-  },
-  {
-    sku: 'SVC-LMN-A4',
-    name: 'Laminating A4',
-    category_slug: 'print',
-    item_type: 'SERVICE',
-    unit: 'lembar',
-    cost_price: 1500,
-    margin_type: 'MANUAL',
-    margin_value: 0,
-    sell_price: 5000,
-    track_stock: 0,
-    stock: 0,
-    min_stock: 0
-  },
-  {
-    sku: 'ATK-PEN-AE7',
-    name: 'Pulpen Standard AE7',
-    category_slug: 'atk',
-    item_type: 'PRODUCT',
+    sku: 'PRD-FSK-001',
+    name: 'Produk Ritel Reguler',
+    category_slug: 'produk-fisik',
+    item_type: 'PHYSICAL',
     unit: 'pcs',
-    cost_price: 2000,
+    cost_price: 10000,
     margin_type: 'MANUAL',
     margin_value: 0,
-    sell_price: 3000,
+    sell_price: 15000,
     track_stock: 1,
     stock: 50,
     min_stock: 10
   },
   {
-    sku: 'ATK-BKT-38',
-    name: 'Buku Tulis 38 Lembar',
-    category_slug: 'atk',
-    item_type: 'PRODUCT',
+    sku: 'PRD-FSK-002',
+    name: 'Aksesoris / Barang Kemasan',
+    category_slug: 'produk-fisik',
+    item_type: 'PHYSICAL',
     unit: 'pcs',
-    cost_price: 3200,
+    cost_price: 20000,
     margin_type: 'MANUAL',
     margin_value: 0,
-    sell_price: 4500,
+    sell_price: 25000,
     track_stock: 1,
     stock: 40,
-    min_stock: 10
+    min_stock: 8
   },
   {
-    sku: 'ATK-HVS-A4',
-    name: 'Kertas HVS A4 Eceran',
-    category_slug: 'atk',
-    item_type: 'PRODUCT',
-    unit: 'lembar',
-    cost_price: 120,
+    sku: 'PRD-FSK-003',
+    name: 'Perlengkapan Paket Box',
+    category_slug: 'produk-fisik',
+    item_type: 'PHYSICAL',
+    unit: 'box',
+    cost_price: 40000,
     margin_type: 'MANUAL',
     margin_value: 0,
-    sell_price: 200,
+    sell_price: 50000,
     track_stock: 1,
-    stock: 500,
-    min_stock: 50
+    stock: 20,
+    min_stock: 5
   },
   {
-    sku: 'ATK-MAP-KRT',
-    name: 'Map Kertas',
-    category_slug: 'atk',
-    item_type: 'PRODUCT',
-    unit: 'pcs',
-    cost_price: 900,
+    sku: 'PRD-FSK-004',
+    name: 'Suku Cadang / Komponen',
+    category_slug: 'produk-fisik',
+    item_type: 'PHYSICAL',
+    unit: 'unit',
+    cost_price: 15000,
     margin_type: 'MANUAL',
     margin_value: 0,
-    sell_price: 1500,
+    sell_price: 20000,
     track_stock: 1,
     stock: 30,
     min_stock: 5
   },
   {
-    sku: 'PPOB-UMUM',
-    name: 'Pembayaran Online / PPOB Umum',
-    category_slug: 'pembayaran-online',
-    item_type: 'PPOB',
-    unit: 'transaksi',
+    sku: 'DIG-VCR-001',
+    name: 'Voucher / Lisensi Digital',
+    category_slug: 'produk-digital',
+    item_type: 'DIGITAL',
+    unit: 'unit',
+    cost_price: 45000,
+    margin_type: 'MANUAL',
+    margin_value: 0,
+    sell_price: 50000,
+    track_stock: 0,
+    stock: 0,
+    min_stock: 0
+  },
+  {
+    sku: 'DIG-TPL-002',
+    name: 'Produk File / E-Book Digital',
+    category_slug: 'produk-digital',
+    item_type: 'DIGITAL',
+    unit: 'unit',
     cost_price: 0,
-    margin_type: 'FIXED',
-    margin_value: 2500,
-    sell_price: 2500,
+    margin_type: 'MANUAL',
+    margin_value: 0,
+    sell_price: 25000,
+    track_stock: 0,
+    stock: 0,
+    min_stock: 0
+  },
+  {
+    sku: 'SVC-REG-001',
+    name: 'Layanan Jasa Standar',
+    category_slug: 'jasa',
+    item_type: 'SERVICE',
+    unit: 'kali',
+    cost_price: 5000,
+    margin_type: 'MANUAL',
+    margin_value: 0,
+    sell_price: 20000,
+    track_stock: 0,
+    stock: 0,
+    min_stock: 0
+  },
+  {
+    sku: 'SVC-PRM-002',
+    name: 'Layanan Jasa Paket Lengkap',
+    category_slug: 'jasa',
+    item_type: 'SERVICE',
+    unit: 'paket',
+    cost_price: 15000,
+    margin_type: 'MANUAL',
+    margin_value: 0,
+    sell_price: 50000,
     track_stock: 0,
     stock: 0,
     min_stock: 0

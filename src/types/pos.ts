@@ -1,7 +1,7 @@
 export type UserRole = 'OWNER' | 'CASHIER';
 export type AuditActorRole = UserRole | 'SYSTEM';
 
-export type ItemType = 'PRODUCT' | 'SERVICE' | 'PPOB' | 'CUSTOM';
+export type ItemType = 'PHYSICAL' | 'DIGITAL' | 'SERVICE' | 'OTHER';
 export type MarginType = 'MANUAL' | 'PERCENT' | 'FIXED';
 export type PaymentMethod = 'CASH' | 'TRANSFER';
 export type ExpensePaymentMethod = 'CASH' | 'TRANSFER';
@@ -22,12 +22,7 @@ export type StockBatchSourceReason =
   | 'MIGRATION'
   | 'VOID_RETURN';
 
-export type ExpenseCategory =
-  | 'OPERATIONAL_PRINT'
-  | 'UTILITIES'
-  | 'SALARY'
-  | 'RENT_MAINTENANCE'
-  | 'OTHER';
+export type ExpenseCategory = string;
 
 export type AuditActionType =
   | 'LOGIN'
@@ -50,6 +45,9 @@ export type AuditActionType =
   | 'EXPENSE_CREATE'
   | 'EXPENSE_UPDATE'
   | 'EXPENSE_DELETE'
+  | 'EXPENSE_CATEGORY_CREATE'
+  | 'EXPENSE_CATEGORY_UPDATE'
+  | 'EXPENSE_CATEGORY_DELETE'
   | 'USER_CREATE'
   | 'USER_UPDATE'
   | 'USER_DEACTIVATE'
@@ -354,9 +352,9 @@ export interface CheckoutItemInput {
   categoryName: string;
   itemType: ItemType;
   qty: number;
-  /** Untuk PRODUCT/SERVICE/CUSTOM: harga satuan. Untuk PPOB: nominal tagihan (base_amount) */
+  /** Harga jual satuan item */
   unitPrice: number;
-  /** Khusus PPOB: biaya admin/jasa */
+  /** Kompatibilitas historis transaksi lama (default 0) */
   adminFee?: number;
   itemNote?: string | null;
 }
@@ -443,10 +441,35 @@ export interface TransactionFilter {
   limit?: number;
 }
 
+export interface ExpenseCategoryRecord {
+  id: number;
+  name: string;
+  slug: string;
+  sort_order: number;
+  created_at: string;
+  expense_count?: number;
+}
+
+export interface ExpenseCategoryCreateInput {
+  name: string;
+  sortOrder?: number;
+}
+
+export interface ExpenseCategoryUpdateInput extends ExpenseCategoryCreateInput {
+  id: number;
+}
+
+export interface ExpenseCategorySummaryRow {
+  categoryName: string;
+  expenseCount: number;
+  totalAmount: number;
+}
+
 export interface ExpenseItem {
   id: number;
   expense_date: string;
-  category: ExpenseCategory;
+  expense_category_id: number | null;
+  category: string;
   payment_method: ExpensePaymentMethod;
   amount: number;
   description: string;
@@ -457,7 +480,8 @@ export interface ExpenseItem {
 
 export interface ExpenseCreateInput {
   expenseDate: string;
-  category: ExpenseCategory;
+  expenseCategoryId?: number | null;
+  category?: string;
   paymentMethod: ExpensePaymentMethod;
   amount: number;
   description: string;
@@ -470,7 +494,8 @@ export interface ExpenseUpdateInput extends ExpenseCreateInput {
 export interface ExpenseFilter {
   startDate?: string;
   endDate?: string;
-  category?: ExpenseCategory | 'ALL';
+  expenseCategoryId?: number | null;
+  category?: string | 'ALL';
   limit?: number;
 }
 
@@ -515,7 +540,7 @@ export interface FinanceReport {
   regularSalesRevenue: number;
   /** Pendapatan biaya jasa / admin layanan pembayaran online */
   ppobAdminRevenue: number;
-  /** Nominal tagihan titipan pelanggan PPOB (bukan penjualan toko) */
+  /** Nominal pokok transaksi titipan historis (di luar penjualan toko) */
   ppobPrincipalVolume: number;
   /** Total potongan diskon & voucher */
   totalDiscount: number;
@@ -546,6 +571,7 @@ export interface FinanceReport {
   byCategory: FinanceCategoryRow[];
   byCashier: CashierDepositRow[];
   topProducts: TopProductRow[];
+  expensesByCategory: ExpenseCategorySummaryRow[];
 }
 
 export interface FinanceExportBundle {
@@ -574,6 +600,7 @@ export interface StoreSettings {
   printer_name: string;
   price_rounding_step: PriceRoundingStep;
   allow_cashier_discount: number;
+  allow_cashier_price_edit: number;
   barcode_scanner_enabled: number;
   barcode_beep_enabled: number;
   allow_remember_login: number;
@@ -589,6 +616,7 @@ export interface StoreSettingsUpdateInput {
   printer_name: string;
   price_rounding_step: PriceRoundingStep;
   allow_cashier_discount: boolean;
+  allow_cashier_price_edit?: boolean;
   barcode_scanner_enabled: boolean;
   barcode_beep_enabled: boolean;
   allow_remember_login?: boolean;
@@ -720,6 +748,14 @@ export interface PosIpcApi {
   createExpense: (input: ExpenseCreateInput) => Promise<ApiResult<ExpenseItem>>;
   updateExpense: (input: ExpenseUpdateInput) => Promise<ApiResult<ExpenseItem>>;
   deleteExpense: (expenseId: number) => Promise<ApiResult<null>>;
+  listExpenseCategories: () => Promise<ApiResult<ExpenseCategoryRecord[]>>;
+  createExpenseCategory: (
+    input: ExpenseCategoryCreateInput
+  ) => Promise<ApiResult<ExpenseCategoryRecord>>;
+  updateExpenseCategory: (
+    input: ExpenseCategoryUpdateInput
+  ) => Promise<ApiResult<ExpenseCategoryRecord>>;
+  deleteExpenseCategory: (categoryId: number) => Promise<ApiResult<null>>;
 
   // Fase 4 — Pengaturan Lengkap, Reset Password & Backup/Restore (OWNER)
   listSystemPrinters: () => Promise<ApiResult<SystemPrinterInfo[]>>;

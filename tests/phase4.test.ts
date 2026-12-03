@@ -83,20 +83,22 @@ describe('Fase 4 — Pengaturan Lengkap, Reset Password, Backup/Restore, RBAC & 
     expect(updated.barcode_scanner_enabled).toBe(1);
     expect(updated.barcode_beep_enabled).toBe(0);
 
-    // OWNER mengubah margin default kategori ATK -> 30%
-    const atk = db.prepare(`SELECT id FROM categories WHERE slug = 'atk'`).get() as { id: number };
+    // OWNER mengubah margin default kategori Produk Fisik -> 30%
+    const phys = db.prepare(`SELECT id FROM categories WHERE slug = 'produk-fisik'`).get() as {
+      id: number;
+    };
     expect(() =>
       updateCategoryDefaults(db, cashier, [
-        { id: atk.id, default_margin_type: 'PERCENT', default_margin_value: 30 }
+        { id: phys.id, default_margin_type: 'PERCENT', default_margin_value: 30 }
       ])
     ).toThrow(ForbiddenError);
 
     const cats = updateCategoryDefaults(db, owner, [
-      { id: atk.id, default_margin_type: 'PERCENT', default_margin_value: 30 }
+      { id: phys.id, default_margin_type: 'PERCENT', default_margin_value: 30 }
     ]);
-    const atkUpdated = cats.find((c) => c.id === atk.id)!;
-    expect(atkUpdated.default_margin_type).toBe('PERCENT');
-    expect(atkUpdated.default_margin_value).toBe(30);
+    const physUpdated = cats.find((c) => c.id === phys.id)!;
+    expect(physUpdated.default_margin_type).toBe('PERCENT');
+    expect(physUpdated.default_margin_value).toBe(30);
 
     const logs = listActivityLogs(db, owner, { actionType: 'SETTINGS_UPDATE' });
     expect(logs.length).toBe(2);
@@ -238,8 +240,8 @@ describe('Fase 4 — Pengaturan Lengkap, Reset Password, Backup/Restore, RBAC & 
     // CASHIER diblokir membuat kategori
     expect(() =>
       createCategory(db, cashier, {
-        name: 'Minuman',
-        defaultItemType: 'PRODUCT',
+        name: 'Aksesoris',
+        defaultItemType: 'PHYSICAL',
         defaultMarginType: 'PERCENT',
         defaultMarginValue: 20
       })
@@ -248,7 +250,7 @@ describe('Fase 4 — Pengaturan Lengkap, Reset Password, Backup/Restore, RBAC & 
     // OWNER menambah kategori baru
     const created = createCategory(db, owner, {
       name: 'Aksesoris HP',
-      defaultItemType: 'PRODUCT',
+      defaultItemType: 'PHYSICAL',
       defaultMarginType: 'PERCENT',
       defaultMarginValue: 30,
       sortOrder: 6
@@ -261,7 +263,7 @@ describe('Fase 4 — Pengaturan Lengkap, Reset Password, Backup/Restore, RBAC & 
     const updated = updateCategory(db, owner, {
       id: created.id,
       name: 'Aksesoris Gadget',
-      defaultItemType: 'PRODUCT',
+      defaultItemType: 'PHYSICAL',
       defaultMarginType: 'FIXED',
       defaultMarginValue: 5000,
       sortOrder: 2
@@ -270,9 +272,11 @@ describe('Fase 4 — Pengaturan Lengkap, Reset Password, Backup/Restore, RBAC & 
     expect(updated.slug).toBe('aksesoris-gadget');
     expect(updated.default_margin_value).toBe(5000);
 
-    // Kategori ATK yang masih dipakai produk seed tidak boleh dihapus
-    const atk = db.prepare(`SELECT id FROM categories WHERE slug = 'atk'`).get() as { id: number };
-    expect(() => deleteCategory(db, owner, atk.id)).toThrow(/masih digunakan/);
+    // Kategori Produk Fisik yang masih dipakai produk seed tidak boleh dihapus
+    const phys = db.prepare(`SELECT id FROM categories WHERE slug = 'produk-fisik'`).get() as {
+      id: number;
+    };
+    expect(() => deleteCategory(db, owner, phys.id)).toThrow(/masih digunakan/);
 
     // Kategori kosong boleh dihapus
     deleteCategory(db, owner, created.id);
@@ -306,41 +310,41 @@ describe('Fase 4 — Pengaturan Lengkap, Reset Password, Backup/Restore, RBAC & 
       backupDatabase(ctx.db, owner1, backupPath);
 
       // 2. Uji produk nonaktif ditolak saat checkout & kategori tidak ada ditolak saat updateProduct
-      const pen = ctx.db
-        .prepare(`SELECT id, name, category_id, sell_price FROM products WHERE sku = 'ATK-PEN-AE7'`)
+      const prod = ctx.db
+        .prepare(`SELECT id, name, category_id, sell_price FROM products WHERE sku = 'PRD-FSK-001'`)
         .get() as { id: number; name: string; category_id: number; sell_price: number };
-      toggleProductActive(ctx.db, owner1, pen.id, false);
+      toggleProductActive(ctx.db, owner1, prod.id, false);
 
       expect(() =>
         checkoutTransaction(ctx.db, owner1, {
           items: [
             {
-              productId: pen.id,
-              itemName: pen.name,
-              categoryName: 'ATK',
-              itemType: 'PRODUCT',
+              productId: prod.id,
+              itemName: prod.name,
+              categoryName: 'Produk Fisik',
+              itemType: 'PHYSICAL',
               qty: 1,
-              unitPrice: pen.sell_price
+              unitPrice: prod.sell_price
             }
           ],
           paymentMethod: 'CASH',
           discountAmount: 0,
-          paidAmount: 5000
+          paidAmount: 20000
         })
       ).toThrow(/dinonaktifkan/);
 
       expect(() =>
         updateProduct(ctx.db, owner1, {
-          id: pen.id,
-          sku: 'ATK-PEN-AE7',
-          name: pen.name,
+          id: prod.id,
+          sku: 'PRD-FSK-001',
+          name: prod.name,
           categoryId: 999999,
-          itemType: 'PRODUCT',
+          itemType: 'PHYSICAL',
           unit: 'pcs',
-          costPrice: 2000,
+          costPrice: 10000,
           marginType: 'MANUAL',
           marginValue: 0,
-          sellPrice: 3000,
+          sellPrice: 15000,
           trackStock: true,
           minStock: 5
         })
@@ -430,8 +434,8 @@ describe('Fase 4 — Pengaturan Lengkap, Reset Password, Backup/Restore, RBAC & 
         password: 'password456'
       });
       const firstCat = createCategory(ctx.db, owner2, {
-        name: 'Minuman',
-        defaultItemType: 'PRODUCT',
+        name: 'Elektronik',
+        defaultItemType: 'PHYSICAL',
         defaultMarginType: 'PERCENT',
         defaultMarginValue: 20
       });
@@ -443,8 +447,8 @@ describe('Fase 4 — Pengaturan Lengkap, Reset Password, Backup/Restore, RBAC & 
         includeSampleProducts: true
       });
       ctx = reset2.nextCtx;
-      expect((ctx.db.prepare(`SELECT COUNT(*) AS c FROM categories`).get() as { c: number }).c).toBe(5);
-      expect((ctx.db.prepare(`SELECT COUNT(*) AS c FROM products`).get() as { c: number }).c).toBe(10);
+      expect((ctx.db.prepare(`SELECT COUNT(*) AS c FROM categories`).get() as { c: number }).c).toBe(4);
+      expect((ctx.db.prepare(`SELECT COUNT(*) AS c FROM products`).get() as { c: number }).c).toBe(8);
     } finally {
       try {
         ctx?.db.close();

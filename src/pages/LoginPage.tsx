@@ -18,7 +18,7 @@ export function LoginPage() {
   const showToast = useToastStore((s) => s.showToast);
 
   // State Setup Pemilik Pertama
-  const [storeName, setStoreName] = useState('Toko ATK & Print');
+  const [storeName, setStoreName] = useState('');
   const [ownerFullName, setOwnerFullName] = useState('');
   const [ownerUsername, setOwnerUsername] = useState('pemilik');
   const [ownerPassword, setOwnerPassword] = useState('');
@@ -135,7 +135,7 @@ export function LoginPage() {
                 required
                 value={storeName}
                 onChange={(e) => setStoreName(e.target.value)}
-                placeholder="Contoh: Toko ATK & Print Sejahtera"
+                placeholder="Contoh: Toko Berkah Jaya / Galeri Elektronik"
                 className="input-ranum w-full px-3.5 py-2.5 text-sm"
               />
             </div>
