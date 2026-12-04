@@ -522,6 +522,14 @@ describe('Generalisasi POS — 4 Tipe Item, Kategori Biaya Dinamis, Kebijakan Ha
 
       ctx = restoreDatabase(ctx, tempOwner, legacyBackupPath);
 
+      // Pastikan auto-backup pra-migrasi otomatis terbuat sebelum rebuild tabel lama
+      const autoBackupDir = path.join(path.dirname(activeDbPath), 'backups');
+      expect(fs.existsSync(autoBackupDir)).toBe(true);
+      const preMigrationBackups = fs
+        .readdirSync(autoBackupDir)
+        .filter((f) => f.startsWith('pos-pre-migration-') && f.endsWith('.db'));
+      expect(preMigrationBackups.length).toBeGreaterThanOrEqual(1);
+
       // Pastikan integritas foreign key 100% bersih
       const fkViolations = ctx.db.prepare(`PRAGMA foreign_key_check`).all();
       expect(fkViolations).toEqual([]);

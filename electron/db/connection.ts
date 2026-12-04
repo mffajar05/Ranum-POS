@@ -110,6 +110,57 @@ function getTableDdl(db: DatabaseSync, tableName: string): string {
   return row?.sql ?? '';
 }
 
+function needsTableRebuildMigration(db: DatabaseSync): boolean {
+  const catDdl = getTableDdl(db, 'categories');
+  const prodDdl = getTableDdl(db, 'products');
+  const txItemDdl = getTableDdl(db, 'transaction_items');
+
+  if (
+    Boolean(catDdl && !catDdl.includes("'PHYSICAL'")) ||
+    Boolean(prodDdl && !prodDdl.includes("'PHYSICAL'")) ||
+    Boolean(txItemDdl && !txItemDdl.includes("'PHYSICAL'"))
+  ) {
+    return true;
+  }
+
+  const expDdl = getTableDdl(db, 'expenses');
+  if (!expDdl) return false;
+  const expCols = db.prepare(`PRAGMA table_info(expenses)`).all() as Array<{ name: string }>;
+  const hasExpCatId = expCols.some((c) => c.name === 'expense_category_id');
+  const hasStaticCategoryCheck = /CHECK\s*\(\s*category\s+IN/i.test(expDdl);
+  return !hasExpCatId || hasStaticCategoryCheck;
+}
+
+function createPreMigrationSafetyBackup(db: DatabaseSync, dbPath: string): string | null {
+  if (dbPath === ':memory:' || !fs.existsSync(dbPath)) {
+    return null;
+  }
+  const stat = fs.statSync(dbPath);
+  if (stat.size === 0) {
+    return null;
+  }
+
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  } catch {
+    // Tetap lanjutkan penyalinan file database utama bila checkpoint gagal
+  }
+
+  const backupDir = path.join(path.dirname(dbPath), 'backups');
+  fs.mkdirSync(backupDir, { recursive: true });
+  const now = new Date();
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  let backupPath = path.join(backupDir, `pos-pre-migration-${stamp}.db`);
+  let counter = 1;
+  while (fs.existsSync(backupPath)) {
+    backupPath = path.join(backupDir, `pos-pre-migration-${stamp}-${counter}.db`);
+    counter += 1;
+  }
+  fs.copyFileSync(dbPath, backupPath);
+  return backupPath;
+}
+
 function slugifySimple(name: string): string {
   const base = name
     .trim()
@@ -634,6 +685,9 @@ export function initDatabase(dbPath: string, seedOptions?: SeedOptions): Databas
   db.exec('PRAGMA busy_timeout = 5000;');
   if (dbPath !== ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');
+    if (needsTableRebuildMigration(db)) {
+      createPreMigrationSafetyBackup(db, dbPath);
+    }
   }
 
   db.exec(SCHEMA_SQL);
